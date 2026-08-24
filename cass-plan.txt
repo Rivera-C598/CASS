@@ -1,0 +1,1709 @@
+# CASS — Classroom Allocation & Scheduling System
+
+> **Project Status:** Planning / Requirements Discovery  
+> **Document Version:** 0.1  
+> **Project Type:** University Academic Scheduling and Resource Optimization System
+
+---
+
+# 1. Project Overview
+
+## 1.1 Project Name
+
+**CASS — Classroom Allocation & Scheduling System**
+
+CASS is a proposed university scheduling and academic-resource optimization platform designed to help solve the complex problem of allocating:
+
+- classrooms;
+- computer laboratories;
+- specialized laboratories;
+- equipment;
+- instructors;
+- sections;
+- teaching periods;
+- online learning periods;
+- day, night, and weekend schedules.
+
+The system should not simply assign the first available room to a class.
+
+Instead, CASS should analyze the educational requirements of subjects, university policies, instructor schedules, student-section schedules, room capabilities, equipment requirements, and available teaching periods before producing an optimized schedule.
+
+CASS should eventually support three primary scheduling operations:
+
+1. **Generate**
+2. **Optimize**
+3. **Repair**
+
+---
+
+# 2. Problem Statement
+
+University scheduling is a difficult optimization problem because many classes compete for a limited number of classrooms and specialized facilities.
+
+Some examples of the scheduling problems CASS is intended to solve include:
+
+- multiple instructors needing rooms at the same time;
+- multiple sections competing for the same laboratory;
+- limited computer laboratories;
+- limited specialized laboratories;
+- first-year students receiving priority for certain facilities;
+- subjects requiring specialized equipment;
+- instructor schedule conflicts;
+- section schedule conflicts;
+- day classes;
+- night classes;
+- Saturday classes;
+- Sunday classes;
+- temporary online-learning policies;
+- holidays and university events;
+- unavailable buildings or rooms;
+- instructor availability;
+- room capacity;
+- courses needing longer continuous practical sessions;
+- courses requiring only a portion of their official contact hours to be conducted in a physical classroom.
+
+Manual scheduling becomes extremely difficult when all of these factors interact.
+
+CASS aims to formalize these constraints and allow a scheduling engine to search for the best feasible solution.
+
+---
+
+# 3. Primary Project Goal
+
+The long-term goal of CASS is:
+
+> **To automatically generate, optimize, and repair university academic schedules while intelligently allocating classrooms and specialized resources according to educational necessity, institutional policies, fairness, and resource availability.**
+
+The system should attempt to create the best possible schedule while explaining situations where no completely valid solution exists.
+
+---
+
+# 4. Initial MVP Goal
+
+CASS should **not initially attempt to generate the entire university timetable from scratch**.
+
+The first useful version should accept an **existing faculty/class timetable** and determine:
+
+> **Which classroom, computer laboratory, or specialized facility should each class receive?**
+
+Therefore, the first MVP will keep the following fixed:
+
+- instructor;
+- subject;
+- section;
+- day;
+- start time;
+- end time.
+
+CASS will initially optimize:
+
+- classroom allocation;
+- laboratory allocation;
+- specialized-resource access;
+- minimum F2F access;
+- priority handling.
+
+Later versions may also optimize days and times.
+
+---
+
+# 5. Core Scheduling Philosophy
+
+CASS must distinguish between:
+
+## Official Contact Hours
+
+and
+
+## Required Physical Resource Access
+
+For example, a subject may officially have:
+
+```text
+5 hours/week
+but the instructor may not need a physical classroom for all five hours.
+A possible course scheduling profile could be:
+Weekly contact time:
+300 minutes
+
+Minimum physical classroom access:
+60 minutes
+
+Preferred classroom access:
+180 minutes
+
+Computer laboratory:
+Strongly Preferred
+
+Minimum COMLAB access:
+90 minutes
+This allows the university to use limited classrooms more fairly.
+The system should follow the principle:
+Get every course-section above its minimum physical requirement first before giving additional room access to already-satisfied classes.
+
+6. Scheduling Engine Modes
+CASS should eventually support three scheduling modes.
+6.1 GENERATE Mode
+Generate a new schedule from academic requirements.
+Inputs may include:
+- instructors;
+- teaching assignments;
+- sections;
+- courses;
+- room availability;
+- instructor availability;
+- course requirements;
+- scheduling policies;
+- resource requirements.
+Output:
+Instructor
+Subject
+Section
+Day
+Start
+End
+Room
+Modality
+6.2 OPTIMIZE Mode
+Take an existing schedule and improve it.
+Possible goals:
+- reduce room conflicts;
+- improve COMLAB allocation;
+- improve specialized-resource allocation;
+- reduce instructor gaps;
+- improve room utilization;
+- improve first-year resource access;
+- satisfy minimum classroom requirements.
+6.3 REPAIR Mode
+Modify an already-approved schedule after something changes.
+Examples:
+- Friday becomes online-only;
+- Saturday becomes online-only;
+- COMLAB becomes unavailable;
+- room closes;
+- instructor becomes unavailable;
+- university holiday is declared;
+- building becomes unavailable;
+- university event affects a time period.
+Repair Mode should preserve as much of the approved schedule as possible.
+The goal is:
+Fix what is broken
+while changing as little as possible.
+7. Time Model
+7.1 Solver Granularity
+CASS should internally use:
+15-minute scheduling units
+Example:
+07:00
+07:15
+07:30
+07:45
+08:00
+08:15
+...
+This allows schedules such as:
+4:30 PM – 6:00 PM
+5:15 PM – 7:15 PM
+7:15 AM – 8:45 AM
+8:30 AM – 10:00 AM
+7.2 Minimum Usable Meeting
+The fact that CASS uses 15-minute units does not mean 15-minute classes are allowed.
+Default university rule:
+Minimum normal classroom meeting:
+60 continuous minutes
+Therefore:
+7:00–8:00      VALID
+7:15–8:15      VALID
+8:30–10:00     VALID
+
+7:00–7:30      INVALID
+8:15–9:00      INVALID
+unless the institution explicitly permits a shorter activity.
+7.3 Laboratory-Heavy Courses
+Courses requiring substantial practical activities may require:
+Minimum continuous practical block:
+90 minutes
+Some courses may eventually require:
+120 minutes
+180 minutes
+or another value
+The requirement should be configurable per course.
+8. Lecture and Laboratory Philosophy
+CASS should not automatically separate lecture hours from laboratory hours.
+For example, if a teacher receives:
+Monday     2 hours
+Wednesday  3 hours
+the instructor may decide how those hours are used.
+Possible activities include:
+- lecture;
+- discussion;
+- demonstration;
+- laboratory activity;
+- coding;
+- practical activity;
+- project development;
+- assessment.
+Instead of deciding whether a particular meeting is "lecture" or "lab," CASS should track:
+What physical resources must the subject receive during the week?
+
+9. Course Scheduling Profiles
+Every course should eventually have a structured scheduling profile.
+Example:
+Course:
+Programming 1
+
+Weekly contact:
+300 minutes
+
+Minimum meeting:
+60 minutes
+
+Preferred meeting:
+120–180 minutes
+
+Maximum preferred meetings/week:
+3
+
+COMLAB:
+Strongly Preferred
+
+Minimum COMLAB access:
+180 minutes/week
+
+Minimum continuous COMLAB block:
+90 minutes
+
+General classroom:
+Allowed
+
+Night:
+Allowed
+
+Saturday:
+Allowed
+
+Sunday:
+Not Preferred
+Another example:
+Course:
+Mechatronics
+
+Weekly contact:
+300 minutes
+
+Minimum meeting:
+90 minutes
+
+Mechatronics laboratory:
+REQUIRED
+
+Minimum specialized-lab access:
+180 minutes/week
+
+Minimum continuous specialized block:
+90 minutes
+
+General classroom:
+Allowed for non-practical activities
+10. Resource Requirement Levels
+Resource requirements should have three levels.
+10.1 REQUIRED
+The course cannot properly conduct the activity without the resource.
+Examples:
+- PLC trainers;
+- mechatronics machinery;
+- robotics equipment;
+- specialized electronics benches;
+- required networking equipment.
+This generally becomes a hard constraint.
+10.2 STRONGLY PREFERRED
+The activity can technically proceed without the resource, but the quality of instruction would be significantly reduced.
+Examples:
+Programming → COMLAB
+
+Database Management → COMLAB
+
+Web Development → COMLAB
+These should receive high optimization priority.
+10.3 PREFERRED
+Useful but not essential.
+Examples:
+- projector;
+- Internet;
+- preferred room;
+- preferred building;
+- air-conditioning.
+These receive lower optimization priority.
+11. Rooms and Facilities
+Rooms should not simply be classified as:
+CLASSROOM
+LAB
+COMLAB
+CASS should understand their actual capabilities.
+Example:
+COMLAB 1
+
+Capacity:
+40
+
+Computers:
+40
+
+Internet:
+YES
+
+Projector:
+YES
+
+Installed software:
+VS Code
+MySQL
+Browser
+etc.
+Example:
+MECHATRONICS LAB
+
+Capacity:
+30
+
+PLC Trainers:
+10
+
+Electronics Benches:
+8
+
+Robot Arms:
+3
+
+Power Supplies:
+YES
+
+Machinery:
+YES
+Course requirements are then matched against room capabilities.
+COURSE REQUIREMENTS
+        ↕
+ROOM CAPABILITIES
+12. Resource Quantity
+Resources may eventually contain quantities.
+For example:
+COMLAB 1
+Computers = 40
+A course may require:
+Computer workstations >= 35
+Similarly:
+Mechatronics Lab
+PLC stations = 10
+while a class may require:
+PLC stations >= 8
+This allows more intelligent resource matching.
+13. First-Year Priority
+The university gives first-year students strong priority for computer laboratory access.
+CASS should therefore include a high-priority rule such as:
+First-year COMLAB preference = HIGH
+Example conflict:
+BSIT 1A Programming
+vs
+BSIT 4A theory-heavy subject
+If both want the same COMLAB and neither has a stronger requirement:
+BSIT 1A Programming
+should normally receive the COMLAB.
+However:
+Required specialized resources always outrank general year-level preference.
+
+For example, a fourth-year course genuinely requiring specialized equipment should not lose that equipment merely because a first-year class prefers the facility.
+14. Fairness Model
+CASS should track resource fulfillment for every course-section.
+Example:
+PC318 – BSIT 3A
+
+Weekly contact:
+300 minutes
+
+Minimum F2F:
+60 minutes
+
+Allocated F2F:
+120 minutes
+
+COMLAB preferred:
+180 minutes
+
+Allocated COMLAB:
+90 minutes
+
+Minimum requirement:
+SATISFIED
+
+Preferred resource:
+PARTIALLY SATISFIED
+Another:
+Mechatronics – BIT 2A
+
+Required specialized access:
+180 minutes
+
+Allocated:
+90 minutes
+
+Status:
+UNSATISFIED
+
+Shortfall:
+90 minutes
+The optimizer should first attempt to remove all minimum shortfalls.
+15. Priority Hierarchy
+The initial priority hierarchy should approximately be:
+1. Hard validity constraints
+
+2. Required specialized resources
+
+3. Minimum F2F access for every course-section
+
+4. Minimum continuous block requirements
+
+5. First-year resource priority
+
+6. Strongly preferred resources
+
+7. Additional classroom access
+
+8. Instructor convenience
+
+9. Section convenience
+
+10. Room utilization and minor preferences
+16. Day Classes
+Sections should have configurable scheduling windows.
+Example:
+Schedule Profile:
+DAY
+
+Typical:
+7:00 AM – 6:00 PM
+The actual allowed window should be configurable by the university.
+17. Night Classes
+Night classes are a normal part of the university schedule.
+Typical:
+6:00 PM – 10:00 PM
+However, some night schedules may begin:
+4:30 PM
+Therefore CASS should support configurable evening windows such as:
+Allowed:
+4:30 PM – 10:00 PM
+
+Preferred:
+6:00 PM – 10:00 PM
+The solver must not assume night classes always begin exactly at 6:00 PM.
+18. Saturday Classes
+Saturday should not automatically receive a penalty.
+Some courses may commonly or appropriately operate on Saturday.
+Example:
+AP6
+Saturday suitability:
+HIGH
+Course scheduling profiles may specify:
+Saturday:
+Allowed
+Preferred
+Neutral
+Avoid
+Not Allowed
+19. Sunday Classes
+Sunday classes must also be supported.
+Some courses may legitimately operate on Sunday.
+Example:
+NSTP
+Sunday suitability:
+HIGH
+Therefore weekend availability must be course/section-specific rather than globally prohibited.
+20. Historical Scheduling Patterns
+Historical university schedules may contain useful information.
+For example:
+AP6 frequently scheduled Saturday
+
+NSTP frequently scheduled Sunday
+
+Certain courses commonly scheduled at night
+Historical schedules should be used to discover possible preferences.
+However:
+Historical Pattern
+≠
+Official Policy
+CASS should distinguish:
+Official Policy
+Institutional Practice
+Historical Habit
+Historical patterns should normally become suggested soft constraints, subject to human approval.
+21. Monday Flag Ceremony
+There is a recurring Monday scheduling complication.
+The university flag ceremony starts approximately:
+7:30 AM
+Classes scheduled from:
+7:00–9:00 AM
+may be disrupted.
+Recommended configurable policy:
+Event:
+Weekly Flag Ceremony
+
+Day:
+Monday
+
+Actual event:
+Approximately 7:30 AM
+
+Scheduling blackout:
+7:00–8:00 AM
+
+Recurring:
+Weekly
+
+Status:
+Configurable
+This prevents CASS from pretending that:
+7:00–8:00
+provides a full uninterrupted teaching hour.
+Example
+Instructor has:
+BIT-2K
+
+Monday:
+7:00–9:00 AM
+
+Wednesday:
+7:00–9:00 AM
+Effective Monday availability:
+7:00–8:00
+BLOCKED
+
+8:00–9:00
+60 usable minutes
+Wednesday:
+7:00–9:00
+120 usable minutes
+CASS may prefer Wednesday.
+However, if the subject only requires 60 minutes and resources are scarce:
+Monday 8:00–9:00
+could still satisfy the minimum.
+The optimizer should evaluate system-wide demand.
+22. Modality
+Meeting modality must be separated from classroom allocation.
+Possible modalities:
+F2F
+ONLINE
+ALM
+HYBRID
+Example:
+AP6
+Friday
+1:00–4:00 PM
+
+Modality:
+ONLINE
+
+Room:
+NONE
+23. Temporary Online Policies
+The university may temporarily declare:
+Friday and Saturday = ONLINE ONLY
+CASS must support this without deleting or permanently modifying the normal semester schedule.
+Architecture:
+BASE SEMESTER SCHEDULE
+          +
+ACTIVE CALENDAR POLICIES
+          ↓
+EFFECTIVE SCHEDULE
+Example:
+Base:
+Friday
+AP6
+1:00–4:00 PM
+COMLAB 1
+F2F
+Temporary policy:
+Friday = ONLINE_ONLY
+Effective schedule:
+Friday
+AP6
+1:00–4:00 PM
+ONLINE
+Room = NONE
+The original base schedule remains intact.
+24. Returning to Normal
+When the university restores F2F Friday/Saturday classes:
+Online Policy
+ACTIVE = FALSE
+CASS should run Repair Mode and restore or re-optimize physical classroom allocation.
+Temporary policy changes must therefore be fully reversible.
+25. Calendar Policy Engine
+Temporary online learning should be generalized into a policy system.
+Possible policy types:
+ONLINE_ONLY
+F2F_ONLY
+NO_CLASSES
+HOLIDAY
+ROOM_UNAVAILABLE
+BUILDING_CLOSED
+REDUCED_OPERATING_HOURS
+SPECIAL_EVENT
+EXAMINATION_WEEK
+A policy may contain:
+name
+type
+start_date
+end_date
+days_of_week
+scope
+affected_resources
+priority
+enabled
+26. Policy Scope
+Policies may apply to:
+University
+Campus
+College
+Department
+Program
+Section
+Course
+Building
+Room
+Example:
+Friday Online Policy
+Scope:
+University
+Another:
+COMLAB 2 Maintenance
+Scope:
+Room
+27. Base Schedule and Weekly Effective Schedule
+CASS should preserve:
+BASE SEMESTER SCHEDULE
+and derive:
+WEEK-SPECIFIC EFFECTIVE SCHEDULE
+Architecture:
+Base Schedule
+      ↓
+Calendar Policies
+      ↓
+Week-Specific Overrides
+      ↓
+Effective Schedule
+      ↓
+Resource Validation
+      ↓
+Repair if necessary
+28. Schedule Stability
+Scheduled assignments should eventually have stability levels.
+LOCKED
+STABLE
+FLEXIBLE
+UNSCHEDULED
+LOCKED
+Cannot be changed by the solver.
+STABLE
+Avoid changing unless necessary.
+FLEXIBLE
+May be optimized.
+UNSCHEDULED
+Needs an assignment.
+29. Human Control
+CASS should not automatically become authoritative.
+Recommended workflow:
+GENERATE
+   ↓
+REVIEW
+   ↓
+MANUAL EDIT
+   ↓
+LOCK
+   ↓
+RE-OPTIMIZE
+   ↓
+APPROVE
+Human schedulers retain final authority.
+30. Schedule Versioning
+Approved schedules should never simply be overwritten.
+Example:
+Version 1
+Original
+
+Version 2
+Room optimized
+
+Version 3
+Friday/Saturday online repair
+
+Version 4
+Normal F2F restored
+Eventually administrators should be able to:
+Compare
+Approve
+Restore
+Archive
+31. Audit History
+Important actions should eventually record:
+Who
+What
+When
+Old value
+New value
+Reason
+Examples:
+- policy changes;
+- schedule approvals;
+- manual overrides;
+- lock/unlock actions;
+- room changes;
+- rule changes.
+32. Hard Constraints
+Known initial hard constraints include:
+H001
+Instructor cannot teach overlapping classes.
+
+H002
+Section cannot attend overlapping classes.
+
+H003
+Room cannot host overlapping classes.
+
+H004
+Room capacity must support section size.
+
+H005
+Solver time granularity = 15 minutes.
+
+H006
+Normal usable meeting >= 60 continuous minutes.
+
+H007
+Lab-heavy courses may require >= 90 continuous minutes.
+
+H008
+Required specialized resource must be available.
+
+H009
+ONLINE_ONLY periods cannot use physical rooms.
+
+H010
+Locked assignments cannot move.
+
+H011
+Institutional blackout periods cannot be used.
+
+H012
+Instructor must be available.
+
+H013
+Section must be available.
+
+H014
+Room/facility must be available.
+Additional constraints will be discovered during requirements analysis.
+33. Soft Constraints
+Initial soft constraints include:
+S001
+Prioritize first-year COMLAB access.
+
+S002
+Required resources outrank year-level preference.
+
+S003
+Get every course-section above its minimum F2F requirement before distributing extra access.
+
+S004
+Minimize course fragmentation.
+
+S005
+Prefer continuous practical blocks.
+
+S006
+Minimize instructor idle gaps.
+
+S007
+Prefer appropriately sized rooms.
+
+S008
+Preserve existing assignments during Repair Mode.
+
+S009
+Use historically common scheduling patterns where appropriate.
+
+S010
+Avoid unnecessary room changes.
+
+S011
+Avoid excessive daily instructor teaching loads.
+
+S012
+Prefer reasonable instructor schedules.
+
+S013
+Avoid unnecessary schedule disruption.
+Weights should eventually be configurable.
+34. Instructor Constraints
+Instructor scheduling may eventually consider:
+Availability
+Preferred schedule
+Maximum daily teaching
+Maximum weekly teaching
+Maximum continuous teaching
+Required breaks
+Night-class eligibility
+Weekend eligibility
+Preferred non-teaching days
+These may be either hard constraints or soft preferences depending on university policy.
+35. Instructor Workload Quality
+A schedule can be technically conflict-free but still be terrible.
+Example:
+7:00 AM–12:00 PM
+1:00 PM–5:00 PM
+6:00 PM–10:00 PM
+CASS should eventually penalize excessive daily workloads.
+Possible considerations:
+Maximum continuous teaching
+Lunch break
+Daily teaching maximum
+Idle gaps
+Number of teaching days
+Night-to-morning transitions
+36. Section Constraints
+Sections may have:
+Program
+Year level
+Day/Night classification
+Student count
+Allowed scheduling windows
+Weekend availability
+A section cannot have overlapping classes.
+37. Syllabus Analysis
+Course syllabi contain information useful for determining resource requirements.
+CASS should eventually include a separate syllabus-analysis subsystem.
+Pipeline:
+SYLLABUS
+    ↓
+TEXT EXTRACTION
+    ↓
+TOPIC / ACTIVITY ANALYSIS
+    ↓
+RESOURCE REQUIREMENT SUGGESTIONS
+    ↓
+HUMAN REVIEW
+    ↓
+APPROVED COURSE SCHEDULING PROFILE
+    ↓
+CASS OPTIMIZER
+38. Syllabus Analysis Signals
+Examples of practical-resource indicators may include:
+laboratory
+hands-on
+implement
+configure
+develop
+program
+deploy
+build
+simulate
+troubleshoot
+prototype
+experiment
+demonstrate
+Computer-resource signals may include:
+Java
+Python
+JavaScript
+React
+Node
+SQL
+database
+programming
+web development
+software development
+IDE
+simulation software
+Specialized-resource signals may include:
+PLC
+microcontroller
+robotics
+mechatronics
+oscilloscope
+electronics
+CNC
+routers
+switches
+machinery
+39. Human Approval of Syllabus Suggestions
+AI or automated syllabus analysis should never silently create hard scheduling rules.
+Example recommendation:
+Course:
+AP6
+
+Computer access:
+STRONGLY PREFERRED
+
+Suggested minimum:
+180 minutes/week
+
+Confidence:
+94%
+An authorized user must choose:
+APPROVE
+MODIFY
+REJECT
+Only the approved Course Scheduling Profile is used by the solver.
+40. Explainability
+CASS must explain important scheduling failures and decisions.
+Never return only:
+Scheduling failed.
+Instead:
+PC318 – BSIT 3B
+
+Unable to allocate classroom.
+
+COT 29
+Occupied.
+
+COT 30
+Capacity insufficient.
+
+COMLAB 1
+Allocated to higher-priority first-year Programming class.
+
+COMLAB 2
+Unavailable.
+41. Resource Shortage Reporting
+If no valid schedule exists, CASS should identify bottlenecks.
+Example:
+Required COMLAB demand:
+540 minutes
+
+Available COMLAB capacity:
+360 minutes
+
+Shortfall:
+180 minutes/week
+This allows administrators to understand whether the problem is caused by:
+- insufficient facilities;
+- instructor availability;
+- overly restrictive rules;
+- section conflicts;
+- equipment shortages.
+42. Impact Analysis
+Before applying major policies, CASS should eventually provide an impact preview.
+Example:
+Policy:
+Friday + Saturday ONLINE_ONLY
+
+Affected classes:
+52
+
+Physical room assignments removed:
+41
+
+Courses losing required lab access:
+8
+
+Automatically repairable:
+6
+
+Manual intervention required:
+2
+The administrator can review changes before applying them.
+43. Existing Real-World Data
+The project already has actual university scheduling spreadsheets available for analysis:
+COT DAY FACULTY SCHEDULE.xlsx
+
+COT NIGHT FACULTY SCHEDULE.xlsx
+
+DAY and NIGHT CLASS ROOM UTILIZATION.xlsx
+These contain real university timetable data that should be used as CASS's initial real-world dataset.
+44. Data Normalization
+Existing Excel workbooks are visually formatted for humans.
+The solver should not consume the formatted layout directly.
+CASS should normalize records into structures such as:
+Instructor
+Course
+Section
+Day
+Start
+End
+Room
+Modality
+Example:
+Instructor A
+PC318
+BSIT 3A
+Monday
+09:00
+12:00
+COT 29
+F2F
+45. Import Architecture
+UNIVERSITY XLSX
+       ↓
+WORKBOOK PARSER
+       ↓
+NORMALIZATION
+       ↓
+VALIDATION
+       ↓
+CANONICAL CASS DATA
+       ↓
+OPTIMIZER
+Different workbook formats may require different parser implementations.
+All parsers should produce the same canonical data structure.
+46. Final Excel Output
+CASS should generate a final workbook:
+CASS_FINAL_SCHEDULE.xlsx
+Proposed sheets:
+ROOM UTILIZATION
+
+INSTRUCTOR - A
+INSTRUCTOR - B
+INSTRUCTOR - C
+...
+
+SECTION SCHEDULES
+
+CONFLICTS
+
+SUMMARY
+47. Room Utilization Output
+The main Room Utilization sheet should consolidate physical room assignments into a readable timetable.
+Users should be able to understand:
+- what room is occupied;
+- by which subject;
+- by which section;
+- by which instructor;
+- during which day/time.
+48. Instructor Timetables
+Each instructor should receive an individual timetable sheet.
+Example:
+Instructor Name
+
+          MON     TUE     WED     THU     FRI     SAT     SUN
+
+7:00
+8:00
+9:00
+...
+Cells may include:
+Course
+Section
+Room
+Modality
+Longer classes should visually span their actual duration.
+49. Optional Output Sheets
+Future exports may include:
+SECTION SCHEDULES
+
+UNASSIGNED CLASSES
+
+RESOURCE SHORTFALL
+
+CONFLICT REPORT
+
+SCHEDULE CHANGE LOG
+
+ROOM UTILIZATION SUMMARY
+
+SOLVER SUMMARY
+50. Technology Stack
+Scheduling / Optimization
+Python
+Google OR-Tools CP-SAT
+Data Processing
+pandas
+openpyxl
+XlsxWriter
+Pydantic
+Testing
+pytest
+Backend — Later
+Django
+Django REST Framework
+Production Database — Later
+PostgreSQL
+Frontend — Later
+React
+TypeScript
+Vite
+Background Jobs — Later
+Celery
+Redis
+Deployment — Later
+Docker
+Docker Compose
+Development
+VS Code
+Git
+GitHub
+51. Why Python + OR-Tools
+University scheduling is a constraint-satisfaction and optimization problem.
+The engine may need to simultaneously consider:
+- hundreds of courses;
+- dozens of instructors;
+- dozens of rooms;
+- thousands of possible 15-minute placements;
+- instructor conflicts;
+- section conflicts;
+- room conflicts;
+- resource requirements;
+- room capacities;
+- day/night programs;
+- weekend classes;
+- temporary policies;
+- institutional events;
+- first-year priorities;
+- minimum meeting requirements.
+This is not an appropriate problem for a giant chain of if/else statements.
+Constraint programming allows CASS to express the scheduling rules explicitly and let the optimizer search for valid high-quality solutions.
+52. System Architecture — Prototype
+The first CASS version should look like:
+EXISTING XLSX
+     ↓
+IMPORT
+     ↓
+NORMALIZE
+     ↓
+VALIDATE
+     ↓
+RULE EVALUATION
+     ↓
+OR-TOOLS CP-SAT
+     ↓
+SOLUTION VALIDATION
+     ↓
+EXPLANATIONS
+     ↓
+EXPORT XLSX
+No website is required initially.
+53. Production Architecture — Future
+Eventually:
+                    BROWSER
+                       │
+                       ▼
+              React + TypeScript
+                       │
+                    REST API
+                       │
+                       ▼
+                Django Backend
+                       │
+          ┌────────────┼────────────┐
+          ▼            ▼            ▼
+     PostgreSQL     File Store    Redis
+                                    │
+                                    ▼
+                                 Celery
+                                    │
+                                    ▼
+                              OR-Tools Solver
+54. Development Principle
+The development order should be:
+REAL DATA
+    ↓
+NORMALIZATION
+    ↓
+VALIDATION
+    ↓
+RULE CATALOGUE
+    ↓
+SOLVER
+    ↓
+EXPLANATIONS
+    ↓
+XLSX EXPORT
+    ↓
+BACKEND
+    ↓
+FRONTEND
+Do not build the React dashboard before proving that the scheduling engine works.
+55. Development Phases
+Phase 0 — Requirements Discovery
+Understand how the university actually schedules classes.
+Collect:
+- faculty schedules;
+- room utilization;
+- room capacities;
+- section sizes;
+- course requirements;
+- university policies;
+- academic calendars;
+- specialized facility information;
+- representative syllabi;
+- historical schedules.
+Phase 1 — Excel Normalization
+Build importers for:
+Day faculty schedules
+
+Night faculty schedules
+
+Room utilization
+Convert them into clean structured records.
+Phase 2 — Validation Engine
+Detect:
+Instructor conflicts
+Section conflicts
+Room conflicts
+Invalid durations
+Unknown rooms
+Malformed times
+Duplicate meetings
+Missing fields
+Phase 3 — Basic Room Allocator
+Keep:
+Instructor
+Course
+Section
+Day
+Start
+End
+fixed.
+Optimize only:
+Room / Facility
+This is the first useful MVP.
+Phase 4 — Resource-Aware Optimization
+Add:
+- COMLAB requirements;
+- specialized laboratories;
+- equipment;
+- minimum F2F;
+- first-year priority;
+- continuous practical blocks;
+- room capacities.
+Phase 5 — Policy Engine
+Add support for:
+- Monday flag ceremony;
+- Friday online;
+- Saturday online;
+- holidays;
+- room closures;
+- building closures;
+- special events.
+Phase 6 — Repair Mode
+Given:
+Approved Schedule
++
+Policy/Resource Change
+repair the schedule while minimizing disruption.
+Phase 7 — Full Timetable Optimization
+Allow CASS to choose:
+Day
+Start Time
+Duration
+Room
+using 15-minute internal scheduling units.
+Phase 8 — Backend
+Build:
+Django
+PostgreSQL
+REST API
+Authentication
+Permissions
+Phase 9 — Web Interface
+Build:
+React
+TypeScript
+Vite
+Features:
+- timetable viewer;
+- room viewer;
+- instructor viewer;
+- filters;
+- conflict display;
+- manual overrides;
+- schedule locking;
+- solver controls;
+- impact analysis;
+- schedule comparison.
+Phase 10 — Syllabus Intelligence
+Build syllabus analysis and resource-profile suggestion tools.
+Phase 11 — University-Scale Deployment
+Eventually support:
+- multiple departments;
+- multiple colleges;
+- shared rooms;
+- multiple buildings;
+- campuses;
+- large optimization jobs;
+- analytics;
+- audit trails;
+- role-based scheduling.
+56. Initial Development Environment
+For the first solver prototype, install:
+Python
+Git
+VS Code
+Create a virtual environment:
+python -m venv .venv
+Activate on Windows:
+.venv\Scripts\Activate.ps1
+Upgrade pip:
+python -m pip install --upgrade pip
+Install initial packages:
+pip install ortools pandas openpyxl xlsxwriter pytest pydantic
+Do not install React/Django yet unless work has already reached the product-development phase.
+57. Initial Repository Structure
+Recommended:
+cass/
+│
+├── README.md
+├── requirements.txt
+│
+├── docs/
+│   ├── cass-plan.md
+│   ├── requirements.md
+│   ├── rule-catalogue.md
+│   ├── data-model.md
+│   └── solver-spec.md
+│
+├── sample-data/
+│   ├── original/
+│   └── normalized/
+│
+├── prototype/
+│   ├── importers/
+│   ├── normalizers/
+│   ├── validators/
+│   ├── solver/
+│   └── exporters/
+│
+├── tests/
+│   ├── importers/
+│   ├── constraints/
+│   ├── scenarios/
+│   └── solver/
+│
+└── output/
+58. Initial Canonical Meeting Format
+Every imported class should eventually normalize into something similar to:
+{
+  "instructor": "Instructor A",
+  "course_code": "PC318",
+  "section": "BSIT 3A",
+  "day": "MONDAY",
+  "start_time": "09:00",
+  "end_time": "12:00",
+  "modality": "F2F",
+  "room": "COT 29"
+}
+59. Initial Canonical Room Format
+Example:
+{
+  "room_code": "COMLAB 1",
+  "building": "COT",
+  "capacity": 40,
+  "room_type": "COMPUTER_LAB",
+  "resources": {
+    "computers": 40,
+    "internet": true,
+    "projector": true
+  }
+}
+60. Initial Test Dataset
+Do not immediately test the entire university.
+Start with approximately:
+10 instructors
+8 sections
+20 courses
+
+5 general rooms
+2 COMLABs
+1 specialized laboratory
+Deliberately include scarcity and conflicts.
+61. Required Solver Tests
+Test A — Sufficient Rooms
+Expected:
+All classes receive valid allocations.
+Test B — Room Conflict
+Two classes compete for one room.
+Expected:
+Only one receives the room.
+The other receives another valid resource
+or becomes unsatisfied.
+Test C — First-Year Priority
+First-year Programming
+vs
+Fourth-year theory class
+Expected:
+First-year class normally receives COMLAB.
+Test D — Required Specialized Resource
+Fourth-year class requires a resource unavailable elsewhere.
+Expected:
+Required resource outranks first-year preference.
+Test E — Minimum Meeting Duration
+Only 45 minutes available.
+Expected:
+Normal course cannot treat it as a valid minimum F2F meeting.
+Test F — Heavy Practical
+Only 60-minute block available.
+Course requires:
+90 continuous minutes
+Expected:
+Requirement remains unsatisfied.
+Test G — Flag Ceremony
+Monday:
+7:00–8:00
+blocked.
+Expected:
+CASS uses Monday 8–9 or searches another valid period.
+Test H — Friday Online
+Enable:
+Friday = ONLINE_ONLY
+Expected:
+Physical Friday room allocations = 0
+Base schedule unchanged
+Disable policy.
+Expected:
+Physical allocation can be restored/repaired.
+Test I — Impossible Schedule
+Demand exceeds supply.
+Expected:
+CASS reports:
+No complete solution exists.
+and explains the resource/time shortage.
+62. Initial Project Milestones
+Milestone 0 — Repository and Documentation
+Done when:
+- repository exists;
+- sample data copied safely;
+- project plan exists;
+- rule catalogue started.
+Milestone 1 — Excel Import
+Done when:
+Real faculty schedules can be converted into canonical records.
+Milestone 2 — Validation
+Done when:
+Conflicts and invalid data can be automatically detected.
+Milestone 3 — Basic Room Optimizer
+Done when:
+Existing schedule periods receive valid rooms automatically.
+Milestone 4 — Resource Optimization
+Done when:
+CASS understands:
+- COMLABs;
+- specialized laboratories;
+- minimum F2F;
+- first-year priority;
+- resource fulfillment.
+Milestone 5 — Policy Engine
+Done when:
+CASS can activate/deactivate:
+Flag Ceremony
+
+Friday/Saturday Online
+
+Room Closure
+without destroying the base schedule.
+Milestone 6 — Repair Mode
+Done when:
+CASS reacts to changes while preserving unaffected assignments.
+Milestone 7 — Full Schedule Optimizer
+Done when:
+CASS can optimize day/time/room assignments.
+Milestone 8 — Production Backend
+Django/PostgreSQL.
+Milestone 9 — Production Frontend
+React/TypeScript.
+Milestone 10 — Curriculum Intelligence
+Syllabus analysis and resource-profile suggestions.
+63. Out of Scope for Initial Versions
+CASS should NOT initially include:
+Attendance
+Grades
+Enrollment
+Payroll
+Learning Management System
+Student Portal
+Facial Recognition
+QR Attendance
+Chatbot
+Mobile Application
+Avoid scope creep.
+The core purpose is:
+Academic scheduling and resource allocation.
+
+64. Rule Classification Principle
+Every newly discovered university behavior must be classified before implementation.
+Ask:
+Is this a:
+
+HARD CONSTRAINT?
+
+SOFT PREFERENCE?
+
+TEMPORARY POLICY?
+
+COURSE REQUIREMENT?
+
+RESOURCE REQUIREMENT?
+
+HISTORICAL PATTERN?
+
+HUMAN OVERRIDE?
+Do not bury institutional rules directly inside random application code.
+65. Current Known Real University Rules / Behaviors
+The project currently knows about:
+15-minute internal time granularity.
+
+Minimum normal physical meeting:
+60 continuous minutes.
+
+Lab-heavy courses may require:
+90+ continuous minutes.
+
+Teachers do not necessarily need rooms
+for all official contact hours.
+
+Every course-section should receive at least
+a minimum useful F2F allocation where possible.
+
+First-year students receive high COMLAB priority.
+
+Required specialized resources outrank
+general year-level preferences.
+
+Night schedules may begin around 4:30 PM
+and continue until 10:00 PM.
+
+Saturday is a legitimate scheduling day.
+
+Sunday can be legitimate for certain courses
+such as NSTP.
+
+Monday morning is affected by flag ceremony.
+
+Friday/Saturday can temporarily become online-only.
+
+Temporary policies must be reversible.
+
+Existing approved schedules should be preserved
+as much as possible during repairs.
+
+Human schedulers retain final authority.
+66. Current Project Status
+Project idea                    ✓
+Problem defined                 ✓
+Real scheduling data acquired   ✓
+Initial rules discovered        ✓
+Solver philosophy defined       ✓
+Time granularity selected       ✓
+Minimum meeting rule selected   ✓
+Resource hierarchy defined      ✓
+First-year priority defined     ✓
+Day/night/weekend support       ✓
+Policy override concept         ✓
+Repair Mode concept             ✓
+Technical direction selected    ✓
+Current stage:
+PHASE 0 / PHASE 1
+Requirements Discovery
++
+Data Normalization
+67. Immediate Next Objective
+The next technical objective is:
+Reverse-engineer the real university Excel workbooks into CASS's canonical data format.
+
+Existing workbooks:
+COT DAY FACULTY SCHEDULE.xlsx
+
+COT NIGHT FACULTY SCHEDULE.xlsx
+
+DAY and NIGHT CLASS ROOM UTILIZATION.xlsx
+Tasks:
+1. inspect workbook structures;
+2. identify instructor records;
+3. identify courses;
+4. identify sections;
+5. identify days;
+6. identify start/end times;
+7. identify rooms;
+8. identify modalities;
+9. identify night/weekend patterns;
+10. convert everything to normalized records;
+11. validate extraction;
+12. create the first formal Rule Catalogue.
+After this:
+Normalized Data
+      ↓
+Validator
+      ↓
+OR-Tools Prototype
+      ↓
+Room Allocation
+      ↓
+CASS_FINAL_SCHEDULE.xlsx
+68. First Major Success Criterion
+CASS's first meaningful success is:
+Given one department's existing faculty schedules, course-section assignments, available rooms, room capabilities, course resource requirements, and university rules, automatically allocate the best physical classrooms/resources without conflicts and export the result as a usable Excel workbook.
+
+If this works reliably, the core CASS concept has been proven.
+69. Long-Term Vision
+CASS should eventually become a platform where an authorized university scheduler can:
+Import academic data
+
+Define institutional rules
+
+Manage rooms/resources
+
+Define course requirements
+
+Generate schedule
+
+Inspect conflicts
+
+Review optimization decisions
+
+Manually adjust assignments
+
+Lock important schedules
+
+Re-optimize remaining classes
+
+Apply temporary policies
+
+Repair schedules
+
+Compare versions
+
+Approve final schedule
+
+Export university timetables
+The system should assist human schedulers rather than replace their authority.
+70. Product Principle
+The central philosophy of CASS is:
+A good schedule is not merely one without conflicts. A good schedule gives every course sufficient instructional access, protects required specialized resources, distributes scarce facilities fairly, respects instructors and students, adapts to university policies, minimizes disruption, and can explain why scheduling decisions were made.
+
+71. Development Principle
+Build the intelligence first.
+DATA
+ ↓
+RULES
+ ↓
+SOLVER
+ ↓
+VALIDATION
+ ↓
+EXPLANATION
+ ↓
+EXCEL OUTPUT
+ ↓
+WEB APPLICATION
+Do not reverse this order.
+The scheduling engine is CASS.
+The website is the interface around it.
+72. Next Action
+Proceed with:
+CASS Phase 1 — Real Data Normalization
+The next development session should:
+1. inspect the existing university workbooks;
+2. document every workbook format;
+3. define the canonical CASS schemas;
+4. implement Excel parsers;
+5. normalize real scheduling records;
+6. build validation reports;
+7. start rule-catalogue.md;
+8. prepare the first OR-Tools room-allocation experiment.
+Do not build the Django/React application yet.
+End of CASS Project Plan — v0.1
