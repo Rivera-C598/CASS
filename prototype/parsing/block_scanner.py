@@ -13,6 +13,7 @@ class RawBlock:
     course_field: str | None
     section_field: str | None
     room_field: str | None
+    suspect: bool = False
 
 
 def find_day_columns(worksheet) -> dict[int, str]:
@@ -47,15 +48,41 @@ def scan_blocks(worksheet) -> list[RawBlock]:
             if not match:
                 continue
             r, c = cell.row, cell.column
+            if r - 3 < 1:
+                # Too close to the top of the sheet for a valid course/section/room
+                # read -- skip this match rather than let openpyxl raise ValueError.
+                continue
             course = worksheet.cell(row=r - 3, column=c).value
             section = worksheet.cell(row=r - 2, column=c).value
             room = worksheet.cell(row=r - 1, column=c).value
+            course_field = str(course).strip() if course else None
+            section_field = str(section).strip() if section else None
+            room_field = str(room).strip() if room else None
+
+            start_time = match.group(1).zfill(5)
+            end_time = match.group(2).zfill(5)
+            start_hour = int(start_time.split(":")[0])
+            end_hour = int(end_time.split(":")[0])
+
+            # Real workbooks have variable block height (e.g. an ALM/online class
+            # has no room row, only 3 rows instead of 4). That shifts every field
+            # above it by one row, so the fixed -3/-2/-1 offsets can silently read
+            # the wrong cells -- including a neighboring block's own time-range
+            # text. Flag both symptoms as suspect rather than dropping the block.
+            suspect = start_hour < 5 or start_hour > 23 or end_hour < 5 or end_hour > 23
+            if not suspect:
+                for field in (course_field, section_field, room_field):
+                    if field and TIME_RANGE_PATTERN.search(field):
+                        suspect = True
+                        break
+
             blocks.append(RawBlock(
                 day=day_columns[c],
-                start_time=match.group(1).zfill(5),
-                end_time=match.group(2).zfill(5),
-                course_field=str(course).strip() if course else None,
-                section_field=str(section).strip() if section else None,
-                room_field=str(room).strip() if room else None,
+                start_time=start_time,
+                end_time=end_time,
+                course_field=course_field,
+                section_field=section_field,
+                room_field=room_field,
+                suspect=suspect,
             ))
     return blocks
