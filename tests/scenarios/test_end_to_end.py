@@ -1,5 +1,4 @@
 import json
-import os
 import openpyxl
 import pytest
 
