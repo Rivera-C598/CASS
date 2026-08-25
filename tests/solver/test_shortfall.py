@@ -24,3 +24,46 @@ def test_no_comlab_rooms_means_full_demand_is_shortfall():
     result = compute_comlab_shortfall(meetings, rooms, profiles)
     assert result["available_minutes"] == 0
     assert result["shortfall_minutes"] == 180
+
+
+def test_preferred_and_not_needed_courses_excluded_from_demand():
+    meetings = [
+        _meeting("PREFCOURSE", "07:00", "09:00"),   # PREFERRED, not counted
+        _meeting("PLAINCOURSE", "09:00", "11:00"),  # NOT_NEEDED, not counted
+    ]
+    rooms = [Room(room_code="COMLAB 1", building="COT", capacity=40, room_type="COMPUTER_LAB")]
+    profiles = {"PREFCOURSE": CourseProfile(course_code="PREFCOURSE", comlab_requirement="PREFERRED")}
+    result = compute_comlab_shortfall(meetings, rooms, profiles)
+    assert result["demand_minutes"] == 0
+
+
+def test_non_f2f_meetings_excluded_from_demand():
+    meeting = Meeting(instructor="A", course_code="PROG101", section="BSIT 1A", year_level=1,
+                       day="FRIDAY", start_time="09:00", end_time="12:00", modality="ONLINE", room=None)
+    rooms = [Room(room_code="COMLAB 1", building="COT", capacity=40, room_type="COMPUTER_LAB")]
+    profiles = {"PROG101": CourseProfile(course_code="PROG101", comlab_requirement="REQUIRED")}
+    result = compute_comlab_shortfall([meeting], rooms, profiles)
+    assert result["demand_minutes"] == 0
+
+
+def test_multiple_comlab_rooms_combine_capacity():
+    rooms = [
+        Room(room_code="COMLAB 1", building="COT", capacity=40, room_type="COMPUTER_LAB"),
+        Room(room_code="COMLAB 2", building="COT", capacity=40, room_type="COMPUTER_LAB"),
+        Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM"),  # not a COMLAB
+    ]
+    result = compute_comlab_shortfall([], rooms, {})
+    assert result["available_minutes"] == 2 * 12 * 60 * 6
+
+
+def test_required_and_strongly_preferred_demand_both_counted():
+    meetings = [
+        _meeting("REQCOURSE", "07:00", "09:00"),          # REQUIRED, 120 min
+        _meeting("STRONGCOURSE", "09:00", "10:30"),        # STRONGLY_PREFERRED, 90 min
+    ]
+    profiles = {
+        "REQCOURSE": CourseProfile(course_code="REQCOURSE", comlab_requirement="REQUIRED"),
+        "STRONGCOURSE": CourseProfile(course_code="STRONGCOURSE", comlab_requirement="STRONGLY_PREFERRED"),
+    }
+    result = compute_comlab_shortfall(meetings, [], profiles)
+    assert result["demand_minutes"] == 120 + 90

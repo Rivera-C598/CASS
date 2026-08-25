@@ -13,6 +13,22 @@ ASSUMED_DAYS_PER_WEEK = 6
 def compute_comlab_shortfall(
     meetings: list[Meeting], rooms: list[Room], course_profiles: dict[str, CourseProfile],
 ) -> dict:
+    """Known limitations of this heuristic (found in code review, not fixed --
+    this stays a coarse SUMMARY-sheet sanity signal, not a solver constraint):
+
+    1. Counts STRONGLY_PREFERRED demand at the same weight as REQUIRED, but the
+       actual solver (room_allocator.py) only hard-enforces REQUIRED -- a
+       STRONGLY_PREFERRED course that can't get a COMLAB is happily assigned a
+       general classroom instead, with no real solver failure. This can overstate
+       the case for needing more COMLABs. Cross-check against the solver's own
+       per-meeting Unsatisfied count (also on the SUMMARY sheet) before treating
+       a nonzero shortfall here as proof of a real capacity problem.
+    2. Compares WEEKLY totals only -- demand concentrated on one specific day
+       can exceed that day's real capacity even while shortfall_minutes reads 0,
+       because this function has no notion of which day a meeting falls on
+       (unlike the solver, which reasons per time-slot via NoOverlap). A "0"
+       here is not proof every day is fine.
+    """
     demand_minutes = 0
     for meeting in meetings:
         if meeting.modality != "F2F":
