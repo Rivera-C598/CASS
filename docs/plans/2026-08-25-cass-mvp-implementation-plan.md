@@ -2069,6 +2069,8 @@ git add prototype/solver/shortfall.py tests/solver/test_shortfall.py
 git commit -m "feat: COMLAB demand/shortfall reporting for SUMMARY sheet"
 ```
 
+**AMENDMENT (added after code review):** `compute_comlab_shortfall`'s docstring now documents two known limitations found in review, neither fixed (this stays a coarse SUMMARY-sheet signal by design): (1) `STRONGLY_PREFERRED` demand is counted at full weight alongside `REQUIRED`, but the actual solver (Task 14) only hard-enforces `REQUIRED` -- a `STRONGLY_PREFERRED` course that can't get a COMLAB is happily assigned a classroom instead, so this can overstate real capacity pressure; cross-check against the solver's own `Unsatisfied` count before trusting a nonzero shortfall here. (2) The comparison is weekly-aggregate only -- demand concentrated on one day can exceed that day's real capacity while `shortfall_minutes` reads 0, since this function has no notion of which day a meeting falls on (unlike the solver, which reasons per time-slot). Four more tests added covering previously-untested branches (PREFERRED/NOT_NEEDED exclusion, non-F2F exclusion, multiple COMLAB rooms combining, REQUIRED+STRONGLY_PREFERRED both counted). Total test count is 6, not 2.
+
 ---
 
 ## Task 16: Excel Exporter
