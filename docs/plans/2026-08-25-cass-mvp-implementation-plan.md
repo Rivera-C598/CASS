@@ -1281,6 +1281,8 @@ git add prototype/inputs/rooms.py prototype/inputs/sections.py prototype/inputs/
 git commit -m "feat: hand-authored room/section/course-profile loaders"
 ```
 
+**AMENDMENT (added after code review):** `load_sections`/`load_course_profiles` originally built their dict via a plain dict comprehension, which silently lets a later duplicate key overwrite an earlier one -- a real risk since these files are hand-authored and typo-prone (design doc §6). Fixed by building the dict in a loop and raising `ValueError(f"{path}: duplicate section_code {code!r}")` (or `duplicate course_code`) on collision. Two regression tests added per file: one confirming `get_section`/`get_course_profile` returns a present value unmodified (previously only exercised via a plain dict lookup, not through the getter itself), one confirming the duplicate-key `ValueError`.
+
 ---
 
 ## Task 11: Filter Config (Operator-Chosen Roster)
