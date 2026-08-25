@@ -92,3 +92,58 @@ def test_online_meeting_never_gets_a_room():
     assignments = solve_room_allocation(meetings, rooms, {}, {})
     assert assignments[0].room_code is None
     assert assignments[0].reasons == []
+
+
+def test_capacity_slack_never_outweighs_strongly_preferred_match():
+    # Regression: an unclamped capacity-tightness term could make a large,
+    # oversized COMLAB lose to a snug general classroom for a course that
+    # STRONGLY_PREFERS a comlab -- silently inverting design doc §7's documented
+    # tier order (capacity-appropriateness is the LOWEST-priority tier, S007).
+    meetings = [_meeting("A", "BSIT 1A", course="PROG101")]
+    rooms = [
+        Room(room_code="COMLAB 1", building="COT", capacity=200, room_type="COMPUTER_LAB"),
+        Room(room_code="RM 29", building="COT", capacity=21, room_type="CLASSROOM"),
+    ]
+    sections = {"BSIT 1A": Section(section_code="BSIT 1A", headcount=20)}
+    profiles = {"PROG101": CourseProfile(course_code="PROG101", comlab_requirement="STRONGLY_PREFERRED")}
+    assignments = solve_room_allocation(meetings, rooms, sections, profiles)
+    assert assignments[0].room_code == "COMLAB 1"
+
+
+def test_partial_time_overlap_is_still_a_conflict():
+    # NoOverlap must catch partial overlaps, not just exact-match time windows.
+    meetings = [
+        _meeting("A", "BSIT 1A", start="09:00", end="11:00"),
+        _meeting("B", "BSIT 1B", start="10:00", end="12:00"),  # overlaps 10:00-11:00
+    ]
+    rooms = [Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM")]
+    assignments = solve_room_allocation(meetings, rooms, {}, {})
+    assigned = [a for a in assignments if a.room_code is not None]
+    unassigned = [a for a in assignments if a.room_code is None]
+    assert len(assigned) == 1
+    assert len(unassigned) == 1
+
+
+def test_three_meetings_two_rooms_one_unassigned():
+    meetings = [
+        _meeting("A", "BSIT 1A"),
+        _meeting("B", "BSIT 1B"),
+        _meeting("C", "BSIT 1C"),
+    ]
+    rooms = [
+        Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM"),
+        Room(room_code="RM 30", building="COT", capacity=45, room_type="CLASSROOM"),
+    ]
+    assignments = solve_room_allocation(meetings, rooms, {}, {})
+    assigned = [a for a in assignments if a.room_code is not None]
+    unassigned = [a for a in assignments if a.room_code is None]
+    assert len(assigned) == 2
+    assert len(unassigned) == 1
+    assert unassigned[0].reasons
+
+
+def test_empty_room_roster_gives_diagnosable_reason():
+    meetings = [_meeting("A", "BSIT 1A")]
+    assignments = solve_room_allocation(meetings, [], {}, {})
+    assert assignments[0].room_code is None
+    assert assignments[0].reasons == ["no rooms configured"]

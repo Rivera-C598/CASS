@@ -55,6 +55,12 @@ def explain_unsatisfied(section: Section, profile: CourseProfile, rooms: list[Ro
     style). A candidate room that's simply not chosen is reported as lost to a
     higher-priority assignment -- the only other reasons a room can be excluded
     are structural (capacity, required type, required resource)."""
+    if not rooms:
+        # An empty/misloaded room roster is a real, diagnosable condition -- report
+        # it explicitly rather than returning [] (design's "never a silent failure"
+        # principle would otherwise be violated by the CONFLICTS sheet showing a
+        # bare "unassigned, no reason given").
+        return ["no rooms configured"]
     reasons = []
     for room in rooms:
         if room.capacity < section.headcount:
@@ -113,7 +119,17 @@ def solve_room_allocation(
         for room in candidate_rooms(section, profile, rooms):
             x = assign_vars[(i, room.room_code)]
             weight = _resource_bonus(profile, room) + _first_year_bonus(meeting, profile, room)
-            weight -= (room.capacity - section.headcount)
+            # Capacity-tightness is the lowest-priority tier (design doc §7, S007) --
+            # it must only break ties among rooms that already satisfy every tier
+            # above it, never outweigh them. Clamped to strictly less than
+            # PREFERRED_BONUS so an oversized room's capacity slack (unbounded,
+            # since real room rosters have real spread) can never overpower a
+            # STRONGLY_PREFERRED/first-year match the way an unclamped subtraction
+            # would (caught by code review: a 200-capacity COMLAB losing to a
+            # snug 21-capacity CLASSROOM for a 20-student STRONGLY_PREFERRED
+            # comlab course, silently inverting the documented tier order).
+            capacity_slack = room.capacity - section.headcount  # >= 0, candidate_rooms already filtered
+            weight -= min(capacity_slack, PREFERRED_BONUS - 1)
             objective_terms.append(x * weight)
 
     if objective_terms:
@@ -121,7 +137,28 @@ def solve_room_allocation(
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = 30
-    solver.Solve(model)
+    status = solver.Solve(model)
+
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        # The model is provably always feasible (every meeting's escape-valve
+        # "unassigned" boolean has no other constraint on it), so this should
+        # never actually happen at this project's scale -- but solver.Value(x)
+        # does NOT raise on an UNKNOWN/unsolved status, it silently returns 0
+        # for every variable, which would otherwise make every F2F meeting look
+        # like a genuine room conflict ("occupied by a higher-priority
+        # assignment") instead of the real cause (solver didn't converge in
+        # time). Surface that distinctly rather than trusting fabricated values.
+        status_name = solver.StatusName(status)
+        assignments = []
+        for i, meeting in enumerate(meetings):
+            if i not in f2f_indices:
+                assignments.append(Assignment(meeting_index=i, room_code=meeting.room, reasons=[]))
+            else:
+                assignments.append(Assignment(
+                    meeting_index=i, room_code=None,
+                    reasons=[f"solver did not converge (status: {status_name})"],
+                ))
+        return assignments
 
     assignments = []
     for i, meeting in enumerate(meetings):
