@@ -1678,6 +1678,8 @@ git add prototype/solver/candidates.py tests/solver/test_candidates.py
 git commit -m "feat: candidate-room hard-constraint filtering"
 ```
 
+**AMENDMENT (added after code review):** `CourseProfile` (Task 1, `prototype/models.py`) gained a `model_validator` rejecting `comlab_requirement == "REQUIRED"` and `specialized_requirement == "REQUIRED"` simultaneously -- a room can never be both `COMPUTER_LAB` and `SPECIALIZED_LAB`, so both REQUIRED at once made `candidate_rooms` always return `[]`, silently indistinguishable from a genuine room shortage. Also added a test proving `meets_min_resources` correctly fails when a required resource key is entirely absent from `room.resources` (not just present-and-False) -- this path was already correct but untested, and is the most common real-world case (most rooms won't enumerate every possible resource key).
+
 ---
 
 ## Task 14: Solver — CP-SAT Room Allocator
