@@ -1,0 +1,146 @@
+from ortools.sat.python import cp_model
+from pydantic import BaseModel, Field
+
+from prototype.models import Meeting, Room, Section, CourseProfile
+from prototype.time_utils import to_minutes
+from prototype.solver.candidates import candidate_rooms, meets_min_resources
+from prototype.inputs.sections import get_section
+from prototype.inputs.course_profiles import get_course_profile
+
+# Escape-valve design: every F2F meeting gets an "unassigned" boolean alongside
+# its room-choice booleans, with a huge negative weight on being unassigned.
+# This keeps the model always feasible (room conflicts never make the whole
+# solve fail) while still making the solver work as hard as possible to avoid
+# leaving a meeting unassigned -- exactly the "report UNSATISFIED, never crash"
+# behavior design doc §7 and §10 require.
+UNASSIGNED_PENALTY = 1_000_000
+STRONGLY_PREFERRED_BONUS = 50
+PREFERRED_BONUS = 5
+FIRST_YEAR_PRIORITY_BONUS = 20
+
+
+class Assignment(BaseModel):
+    meeting_index: int
+    room_code: str | None = None
+    reasons: list[str] = Field(default_factory=list)
+
+
+def _resource_bonus(profile: CourseProfile, room: Room) -> int:
+    bonus = 0
+    is_comlab = room.room_type == "COMPUTER_LAB"
+    is_specialized = room.room_type == "SPECIALIZED_LAB"
+    if profile.comlab_requirement == "STRONGLY_PREFERRED" and is_comlab:
+        bonus += STRONGLY_PREFERRED_BONUS
+    if profile.specialized_requirement == "STRONGLY_PREFERRED" and is_specialized:
+        bonus += STRONGLY_PREFERRED_BONUS
+    if profile.comlab_requirement == "PREFERRED" and is_comlab:
+        bonus += PREFERRED_BONUS
+    if profile.specialized_requirement == "PREFERRED" and is_specialized:
+        bonus += PREFERRED_BONUS
+    return bonus
+
+
+def _first_year_bonus(meeting: Meeting, profile: CourseProfile, room: Room) -> int:
+    # year_level lives on Meeting (per-offering), not Section (per-cohort roster) --
+    # Section only carries section_code/headcount, so this reads meeting.year_level.
+    is_comlab = room.room_type == "COMPUTER_LAB"
+    wants_comlab = profile.comlab_requirement in ("STRONGLY_PREFERRED", "PREFERRED")
+    if meeting.year_level == 1 and is_comlab and wants_comlab:
+        return FIRST_YEAR_PRIORITY_BONUS
+    return 0
+
+
+def explain_unsatisfied(section: Section, profile: CourseProfile, rooms: list[Room]) -> list[str]:
+    """Per-room reasons for the CONFLICTS sheet (design doc §7/§9, parent doc §40
+    style). A candidate room that's simply not chosen is reported as lost to a
+    higher-priority assignment -- the only other reasons a room can be excluded
+    are structural (capacity, required type, required resource)."""
+    reasons = []
+    for room in rooms:
+        if room.capacity < section.headcount:
+            reasons.append(f"{room.room_code}: capacity {room.capacity} < required {section.headcount}")
+        elif profile.comlab_requirement == "REQUIRED" and room.room_type != "COMPUTER_LAB":
+            reasons.append(f"{room.room_code}: not a COMPUTER_LAB (required)")
+        elif profile.specialized_requirement == "REQUIRED" and room.room_type != "SPECIALIZED_LAB":
+            reasons.append(f"{room.room_code}: not a SPECIALIZED_LAB (required)")
+        elif not meets_min_resources(room, profile.min_resources):
+            reasons.append(f"{room.room_code}: missing required resources {profile.min_resources}")
+        else:
+            reasons.append(f"{room.room_code}: occupied by a higher-priority assignment at this time")
+    return reasons
+
+
+def solve_room_allocation(
+    meetings: list[Meeting],
+    rooms: list[Room],
+    sections: dict[str, Section],
+    course_profiles: dict[str, CourseProfile],
+) -> list[Assignment]:
+    model = cp_model.CpModel()
+    assign_vars: dict[tuple[int, str], cp_model.IntVar] = {}
+    unassigned_vars: dict[int, cp_model.IntVar] = {}
+    intervals_by_room: dict[str, list] = {room.room_code: [] for room in rooms}
+    f2f_indices = [i for i, m in enumerate(meetings) if m.modality == "F2F"]
+
+    for i in f2f_indices:
+        meeting = meetings[i]
+        section = get_section(sections, meeting.section)
+        profile = get_course_profile(course_profiles, meeting.course_code)
+        candidates = candidate_rooms(section, profile, rooms)
+        u = model.NewBoolVar(f"unassigned_{i}")
+        unassigned_vars[i] = u
+        room_bools = []
+        start = to_minutes(meeting.day, meeting.start_time)
+        end = to_minutes(meeting.day, meeting.end_time)
+        for room in candidates:
+            x = model.NewBoolVar(f"assign_{i}_{room.room_code}")
+            assign_vars[(i, room.room_code)] = x
+            room_bools.append(x)
+            interval = model.NewOptionalIntervalVar(start, end - start, end, x, f"interval_{i}_{room.room_code}")
+            intervals_by_room[room.room_code].append(interval)
+        model.Add(sum(room_bools) + u == 1)
+
+    for intervals in intervals_by_room.values():
+        if intervals:
+            model.AddNoOverlap(intervals)
+
+    objective_terms = []
+    for i in f2f_indices:
+        meeting = meetings[i]
+        section = get_section(sections, meeting.section)
+        profile = get_course_profile(course_profiles, meeting.course_code)
+        objective_terms.append(unassigned_vars[i] * (-UNASSIGNED_PENALTY))
+        for room in candidate_rooms(section, profile, rooms):
+            x = assign_vars[(i, room.room_code)]
+            weight = _resource_bonus(profile, room) + _first_year_bonus(meeting, profile, room)
+            weight -= (room.capacity - section.headcount)
+            objective_terms.append(x * weight)
+
+    if objective_terms:
+        model.Maximize(sum(objective_terms))
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = 30
+    solver.Solve(model)
+
+    assignments = []
+    for i, meeting in enumerate(meetings):
+        if i not in f2f_indices:
+            assignments.append(Assignment(meeting_index=i, room_code=meeting.room, reasons=[]))
+            continue
+        section = get_section(sections, meeting.section)
+        profile = get_course_profile(course_profiles, meeting.course_code)
+        assigned_room = None
+        for room in candidate_rooms(section, profile, rooms):
+            var = assign_vars.get((i, room.room_code))
+            if var is not None and solver.Value(var) == 1:
+                assigned_room = room.room_code
+                break
+        if assigned_room is not None:
+            assignments.append(Assignment(meeting_index=i, room_code=assigned_room, reasons=[]))
+        else:
+            assignments.append(Assignment(
+                meeting_index=i, room_code=None,
+                reasons=explain_unsatisfied(section, profile, rooms),
+            ))
+    return assignments
