@@ -35,7 +35,16 @@ def scan_blocks(worksheet) -> list[RawBlock]:
     day-mapped column, then read course/section/room from the 3/2/1 rows directly
     above it. Works regardless of how many rows separate one block from the next --
     real workbooks do not keep that spacing consistent (confirmed against both the
-    day and night faculty workbooks during design; see plan Task 8)."""
+    day and night faculty workbooks during design; see plan Task 8).
+
+    A match within 3 rows of the sheet's top is skipped (no valid course/section/room
+    read is possible). Each returned RawBlock also carries a `suspect` flag, set when
+    the read looks corrupted by real-world variable block height -- e.g. an ALM/online
+    class with no room row shifts everything above it by one row, which can make the
+    fixed -3/-2/-1 offsets land on a neighboring block's own time-range text instead
+    (confirmed against the real room-utilization workbook, ~2.5% of its blocks).
+    Suspect blocks are never dropped here -- flagging, not discarding, is this
+    project's principle (design doc §8); a downstream task decides what to do with them."""
     day_columns = find_day_columns(worksheet)
     blocks: list[RawBlock] = []
     for row in worksheet.iter_rows():
