@@ -2449,6 +2449,15 @@ git add prototype/cli.py tests/scenarios/test_end_to_end.py
 git commit -m "feat: CLI entry point and end-to-end scenario test"
 ```
 
+**AMENDMENT (added after code review -- four fixes to the final integration layer):**
+
+1. **`run()` now returns `(meetings, report, assignments)`, not `(report, assignments)`.** A caller other than `main()` (the declared purpose of returning a tuple at all) could not resolve `Assignment.meeting_index` back to an instructor/course/section without `meetings`, which `run()` computes internally but never returned.
+2. **Export-time findings are folded back into `report`.** `write_schedule_workbook` (Task 16's fix) mutates `conflicts_lines` in place with any entry it had to skip (out-of-grid time, defensive overlap). Previously `report.has_errors`/`report.findings` were finalized before export ran and never saw these -- `run()` now snapshots `len(conflicts_lines)` before export, and after export adds every entry past that point to `report` as a `WARNING`/`EXPORT_SKIPPED_ENTRY` finding, so `report` stays a complete picture of everything that ended up on the CONFLICTS sheet.
+3. **`main()` now catches `ValueError`/`ValidationError`/`FileNotFoundError`** from `run()`, prints `f"Error: {e}"` to stderr, and exits 1 -- instead of a raw Python traceback for an operator's hand-authored-input mistake (duplicate JSON keys from Task 10/11's validation, a malformed `rooms.json` entry failing Pydantic).
+4. **`run()` now creates the output directory if missing** (`os.makedirs(os.path.dirname(output_path), exist_ok=True)`) before calling the exporter, rather than crashing after the entire import→solve pipeline has already run just because `output/` doesn't exist yet.
+
+Four tests added/updated: the existing end-to-end test now asserts on the returned `meetings`; three new tests cover directory auto-creation, a malformed-`rooms.json` raising a real `ValidationError`, and `main()`'s clean (non-traceback) error output. Total test count for this task is 8, not 1. Independently re-verified against the real 718-meeting `COT DAY FACULTY SCHEDULE.xlsx` after these fixes: exit code 0, real output file produced.
+
 ---
 
 ## Self-Review Notes (completed during planning)
