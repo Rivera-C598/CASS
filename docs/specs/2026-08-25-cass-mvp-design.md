@@ -208,6 +208,13 @@ needing the model to ever go infeasible.
 - Room-utilization importer is used for cross-validation only in this slice (does its
   "who's using this room, when" agree with the faculty-sheet version?) — it is explicitly NOT the
   source of room capability data (§4 confirms that data doesn't exist in any workbook).
+  **Implementation note (found in final review):** the importer itself is built and tested
+  (`prototype/importers/room_utilization_importer.py`) and parses the real workbook correctly,
+  but the actual comparison logic — checking its output against faculty-derived `Meeting`s and
+  reporting disagreements — was never wired into the pipeline (`cli.py`/`validators/`) in this
+  MVP slice. The importer exists so the parser is proven against a third real file shape and the
+  records are ready; the cross-validation comparison itself is descoped, not silently dropped —
+  a real follow-up task, not a bug in this slice.
 - Modality inference: if a block's room-field text matches `"Alternative Learning Modality"`
   (case-insensitive substring), set `modality = ALM` (or `ONLINE`, if a later real example
   distinguishes them) and `room = None`; otherwise treat the text as a literal room code and
