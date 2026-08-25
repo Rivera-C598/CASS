@@ -423,7 +423,7 @@ def scan_blocks(worksheet) -> list[RawBlock]:
 ```bash
 pytest tests/parsing/test_block_scanner.py -v
 ```
-Expected: 4 passed
+Expected: 3 passed
 
 - [ ] **Step 5: Commit**
 
@@ -431,6 +431,14 @@ Expected: 4 passed
 git add prototype/parsing/ tests/parsing/
 git commit -m "feat: anchor-based block scanner for faculty/room workbooks"
 ```
+
+**AMENDMENT (added after code review, before Task 4 started):** review ran `scan_blocks` against the real room-utilization workbook and found two real gaps: (1) `worksheet.cell(row=r-3, ...)` crashes if a match falls within 3 rows of the sheet's top; (2) real variable block height (a class with no room row is 3 rows tall instead of 4) shifts neighboring columns out of alignment, making the fixed `-3/-2/-1` offsets silently read the wrong cells for ~2.5% of that file's blocks -- confirmed on real data, not hypothetical. Fix, applied as a follow-up commit:
+- In `scan_blocks`, before reading `r-3/r-2/r-1`: `if r - 3 < 1: continue` (skip the match, no RawBlock produced, no crash).
+- Add `suspect: bool = False` to `RawBlock`. Set `suspect=True` (block is still appended, never dropped) when either the parsed start/end hour falls outside 5-23, or any non-None field among course_field/section_field/room_field itself matches `TIME_RANGE_PATTERN` (signals the read landed on a neighboring block's own time cell).
+- Three additional tests cover this: a near-top match is skipped not crashed; a synthetic variable-height-misalignment fixture is marked suspect; an implausible-hour fixture is marked suspect. Total test count after this amendment is 6, not 3.
+- Commit message used: `"Guard block_scanner against near-top crashes and flag row-shifted blocks as suspect"`.
+
+This `suspect` flag is load-bearing for Tasks 7, 8, and 9 below -- it must be threaded through the raw record dict (Task 8/9) and checked in `build_meeting` (Task 7) or misaligned real data silently produces wrong Meetings instead of being rejected. See the amendments on those tasks.
 
 ---
 
@@ -718,7 +726,21 @@ def test_build_meetings_splits_good_and_rejected():
     assert len(meetings) == 1
     assert len(rejected) == 1
     assert rejected[0]["section"] == "NO YEAR HERE"
+
+
+def test_build_meeting_rejects_suspect_records_even_if_otherwise_valid():
+    assert build_meeting(_raw(suspect=True)) is None
+
+
+def test_build_meetings_routes_suspect_records_to_rejected():
+    raw_records = [_raw(), _raw(suspect=True)]
+    meetings, rejected = build_meetings(raw_records)
+    assert len(meetings) == 1
+    assert len(rejected) == 1
+    assert rejected[0]["suspect"] is True
 ```
+
+**AMENDMENT (added after a Task 5 code-review finding):** `block_scanner.py`'s `RawBlock.suspect` flag (Task 3) exists because a misaligned real block can hand `parse_year_level` a course-code substring that coincidentally parses as a plausible-but-wrong year level (confirmed on real data, e.g. `"-PC 315L"` → `year_level=5` with no error). Checking only "section missing" / "year-level unparseable" is not enough to catch this. `build_meeting` must ALSO reject (return `None`) when `raw.get("suspect", False)` is truthy, as an explicit, separate check -- not folded into the year-level check -- so a suspect record is rejected even when its section/year-level would otherwise parse fine. Use `.get("suspect", False)` so records without the key (nothing sets it until Task 8 is updated below) are unaffected. The two tests above (`test_build_meeting_rejects_suspect_records_even_if_otherwise_valid`, `test_build_meetings_routes_suspect_records_to_rejected`) enforce this. Total test count for this task is 8, not 6.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -738,10 +760,16 @@ from prototype.normalizers.friday_guard import apply_friday_guard
 
 def build_meeting(raw: dict) -> Meeting | None:
     """Convert one raw importer record into a canonical Meeting.
-    Returns None when the record can't be normalized (missing section, or a
-    section code that doesn't match the expected year-level pattern) -- the
-    caller routes rejects to the validation report instead of crashing."""
+    Returns None when the record can't be normalized (missing section, a
+    section code that doesn't match the expected year-level pattern, or the
+    scanner already flagged the block as suspect) -- the caller routes rejects
+    to the validation report instead of crashing."""
     if not raw.get("section"):
+        return None
+    if raw.get("suspect", False):
+        # The block scanner already decided this read looks corrupted by real-world
+        # variable block height -- don't trust any of its fields, even if section/
+        # year-level would otherwise parse without error (design doc §8, Task 3/5).
         return None
     year_level = parse_year_level(raw["section"])
     if year_level is None:
@@ -780,13 +808,13 @@ def build_meetings(raw_records: list[dict]) -> tuple[list[Meeting], list[dict]]:
 ```bash
 pytest tests/normalizers/test_build_meetings.py -v
 ```
-Expected: 6 passed
+Expected: 8 passed
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add prototype/normalizers/build_meetings.py tests/normalizers/test_build_meetings.py
-git commit -m "feat: assemble raw records into canonical Meetings"
+git commit -m "feat: assemble raw records into canonical Meetings, reject suspect blocks"
 ```
 
 ---
@@ -843,6 +871,41 @@ def test_night_workbook_contains_known_irregular_block():
     assert len(matches) == 1
     assert matches[0]["section"] == "BIT COMP - 1C N 26"
     assert matches[0]["room_field"] == "Kadasig Gym 1"
+
+
+def test_known_record_is_not_suspect():
+    records = parse_faculty_workbook(str(DATA_DIR / "COT DAY FACULTY SCHEDULE.xlsx"))
+    matches = [
+        r for r in records
+        if r["instructor"] == "Alfoja, Kevin" and r["day"] == "MONDAY" and r["start_time"] == "07:00"
+    ]
+    assert matches[0]["suspect"] is False
+
+
+def test_record_carries_suspect_flag_from_scanner(tmp_path):
+    # Unit-level proof that the importer copies block.suspect through, using a
+    # synthetic workbook reproducing the real variable-block-height misalignment
+    # (see block_scanner.py's suspect logic, Task 3/5) rather than relying on
+    # locating a suspect real record by hand.
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["D15"] = "Test Instructor"
+    ws["C21"] = "Monday"
+    # implausible hour (25:00 is unparseable as a real class time -- use an
+    # out-of-range but regex-valid hour instead, e.g. "01:00", to trip the
+    # suspect heuristic's hour-range check)
+    ws["C22"] = "-SOMECOURSE"
+    ws["C23"] = "BSIT 1A - 26"
+    ws["C24"] = "RM 29"
+    ws["C25"] = "01:00 - 04:00"
+    path = tmp_path / "suspect_test.xlsx"
+    wb.save(path)
+
+    records = parse_faculty_workbook(str(path))
+    assert len(records) == 1
+    assert records[0]["suspect"] is True
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -880,16 +943,19 @@ def parse_faculty_workbook(path: str) -> list[dict]:
                 "day": block.day,
                 "start_time": block.start_time,
                 "end_time": block.end_time,
+                "suspect": block.suspect,
             })
     return records
 ```
+
+**AMENDMENT (added after a Task 7 code-review finding):** the `"suspect": block.suspect` line is required, not optional decoration -- without it, every real record reaching `build_meeting` (Task 7) has the key absent, `raw.get("suspect", False)` silently defaults to `False`, and Task 7's entire suspect-rejection safety net becomes dead code for real data. This is why `test_record_carries_suspect_flag_from_scanner` and `test_known_record_is_not_suspect` above exist -- they fail if this line is missing.
 
 - [ ] **Step 4: Run test to verify it passes**
 
 ```bash
 pytest tests/importers/test_faculty_importer.py -v
 ```
-Expected: 4 passed
+Expected: 6 passed
 
 - [ ] **Step 5: Commit**
 
@@ -942,6 +1008,25 @@ def test_friday_shows_alm_modality_text_in_rm29():
     ]
     assert len(matches) == 1
     assert "Alternative Learning Modality" in matches[0]["modality_field"]
+
+
+def test_some_real_blocks_are_flagged_suspect():
+    # This file has real variable-block-height misalignment (confirmed during
+    # Task 3/5 review: ~2.5% of its blocks, from classes with no room row). This
+    # test proves the importer actually surfaces that signal from real production
+    # data, not just from a synthetic fixture.
+    records = parse_room_utilization_workbook(WORKBOOK)
+    suspect_count = sum(1 for r in records if r["suspect"])
+    assert suspect_count > 0
+
+
+def test_known_good_record_is_not_suspect():
+    records = parse_room_utilization_workbook(WORKBOOK)
+    matches = [
+        r for r in records
+        if r["room_code"] == "RM 29" and r["day"] == "MONDAY" and r["start_time"] == "09:00"
+    ]
+    assert matches[0]["suspect"] is False
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -978,16 +1063,19 @@ def parse_room_utilization_workbook(path: str) -> list[dict]:
                 "day": block.day,
                 "start_time": block.start_time,
                 "end_time": block.end_time,
+                "suspect": block.suspect,
             })
     return records
 ```
+
+**AMENDMENT (added after a Task 7 code-review finding):** same reasoning as Task 8 -- `"suspect": block.suspect` must be copied through. This file is where the suspect flag matters most in practice: real variable block height (Task 3/5) is confirmed present here at ~2.5% of blocks, unlike the faculty workbooks where it's 0%. `test_some_real_blocks_are_flagged_suspect` fails if this line is missing or wrong.
 
 - [ ] **Step 4: Run test to verify it passes**
 
 ```bash
 pytest tests/importers/test_room_utilization_importer.py -v
 ```
-Expected: 3 passed
+Expected: 5 passed
 
 - [ ] **Step 5: Commit**
 
@@ -2297,3 +2385,5 @@ git commit -m "feat: CLI entry point and end-to-end scenario test"
 **Type consistency check** — `Meeting`, `Room`, `Section`, `CourseProfile` (Task 1) are used with identical field names in every later task (candidates.py, room_allocator.py, xlsx_writer.py, cli.py). `Assignment` (introduced in Task 14) is used identically in Tasks 16 and 17. `RawBlock` (Task 3) fields (`day`, `start_time`, `end_time`, `course_field`, `section_field`, `room_field`) match exactly what Tasks 8 and 9 read from it.
 
 **Known limitations carried forward** (not blocking, documented where relevant): Excel sheet-name truncation/collision risk at real scale (Task 16); COMLAB shortfall capacity assumption is a coarse heuristic (Task 15); a real time-range cell with a typo won't be caught by the validator because the block scanner only creates a record when the pattern matches (documented as a known gap, not fixed in this slice — would need a secondary sweep for non-empty course cells lacking a parseable time-row nearby).
+
+**Amendments made during execution (post-approval, review-driven):** Task 3's `scan_blocks` gained a near-top crash guard and a `suspect` flag after review found real variable block height in the room-utilization workbook (~2.5% of blocks silently misread). Task 7's `build_meeting` gained an explicit `suspect` rejection check. Tasks 8 and 9's importer code and tests were updated in this document to copy `block.suspect` into the raw record dict and to test both the copy-through and (for Task 9) that real production data actually contains suspect blocks. Test counts and `Expected: N passed` lines throughout Tasks 3/7/8/9 were updated to match. Nothing else in the plan changed as a result.
