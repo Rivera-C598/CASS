@@ -147,3 +147,44 @@ def test_empty_room_roster_gives_diagnosable_reason():
     assignments = solve_room_allocation(meetings, [], {}, {})
     assert assignments[0].room_code is None
     assert assignments[0].reasons == ["no rooms configured"]
+
+
+def test_time_limit_is_configurable():
+    # Real-scale review found the original hardcoded 30s was nowhere near enough
+    # (real 800-meeting/90-room data produced 0-772 assigned across repeated runs
+    # depending on where the clock ran out). Confirm the budget is a real,
+    # overridable parameter, not silently ignored.
+    meetings = [_meeting("A", "BSIT 1A")]
+    rooms = [Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM")]
+    assignments = solve_room_allocation(meetings, rooms, {}, {}, time_limit_seconds=5)
+    assert assignments[0].room_code == "RM 29"
+
+
+def test_time_limited_result_carries_honest_caveat(monkeypatch):
+    # When CP-SAT hits the time limit before proving optimality (status
+    # FEASIBLE, not OPTIMAL), explain_unsatisfied's "occupied by a higher-
+    # priority assignment" reason can be flatly wrong -- the room may simply
+    # not have been explored. This must be flagged honestly, not silently
+    # presented as a confidently-explained room shortage. Forcing FEASIBLE
+    # deterministically here (rather than relying on real timing) since the
+    # underlying real-scale non-determinism this guards against is exactly
+    # what makes it unreliable to reproduce naturally in a fast unit test.
+    from ortools.sat.python import cp_model as _cp_model
+
+    original_solve = _cp_model.CpSolver.Solve
+
+    def _fake_solve(self, model):
+        original_solve(self, model)
+        return _cp_model.FEASIBLE
+
+    monkeypatch.setattr(_cp_model.CpSolver, "Solve", _fake_solve)
+
+    meetings = [
+        _meeting("A", "BSIT 1A"),
+        _meeting("B", "BSIT 1B"),  # contends for the only room
+    ]
+    rooms = [Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM")]
+    assignments = solve_room_allocation(meetings, rooms, {}, {})
+    unassigned = [a for a in assignments if a.room_code is None]
+    assert len(unassigned) == 1
+    assert any("time limit" in r and "may be inaccurate" in r for r in unassigned[0].reasons)

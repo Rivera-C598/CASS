@@ -81,6 +81,7 @@ def solve_room_allocation(
     rooms: list[Room],
     sections: dict[str, Section],
     course_profiles: dict[str, CourseProfile],
+    time_limit_seconds: int = 120,
 ) -> list[Assignment]:
     model = cp_model.CpModel()
     assign_vars: dict[tuple[int, str], cp_model.IntVar] = {}
@@ -136,7 +137,16 @@ def solve_room_allocation(
         model.Maximize(sum(objective_terms))
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = 30
+    # Found in whole-system review: 30s was nowhere near enough at real-university
+    # scale (~800 F2F meetings, ~90 rooms) -- the same real input produced wildly
+    # different assigned-counts across repeated runs (0/800, 77/800, 772/800),
+    # because CP-SAT was hitting the time limit before proving optimality, not
+    # because the model genuinely differed run to run. Confirmed 120s reliably
+    # reaches OPTIMAL (800/800) on that same real dataset. num_search_workers is
+    # pinned (not left at the "auto" default) so search behavior doesn't also vary
+    # with whatever core count/contention happens to be available on a given run.
+    solver.parameters.max_time_in_seconds = time_limit_seconds
+    solver.parameters.num_search_workers = 8
     status = solver.Solve(model)
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -160,6 +170,16 @@ def solve_room_allocation(
                 ))
         return assignments
 
+    # status == FEASIBLE means the time limit was hit before the solver could
+    # prove optimality -- a real result exists, but explain_unsatisfied()'s
+    # "occupied by a higher-priority assignment" reason can be flatly WRONG in
+    # this case: the room may simply never have been explored, not actually
+    # occupied. Found in whole-system review (real 30s-budget runs produced
+    # hundreds of plausible-looking-but-inaccurate reasons this way). Flag it
+    # honestly instead of letting a time-limited result masquerade as a
+    # confidently-explained room shortage.
+    time_limited = status == cp_model.FEASIBLE
+
     assignments = []
     for i, meeting in enumerate(meetings):
         if i not in f2f_indices:
@@ -176,8 +196,13 @@ def solve_room_allocation(
         if assigned_room is not None:
             assignments.append(Assignment(meeting_index=i, room_code=assigned_room, reasons=[]))
         else:
-            assignments.append(Assignment(
-                meeting_index=i, room_code=None,
-                reasons=explain_unsatisfied(section, profile, rooms),
-            ))
+            reasons = explain_unsatisfied(section, profile, rooms)
+            if time_limited:
+                reasons = [
+                    "NOTE: solver hit its time limit before proving optimality -- "
+                    "the reasons below may be inaccurate (a room may simply not have "
+                    "been explored yet, not genuinely occupied). Re-running or raising "
+                    "time_limit_seconds may resolve this."
+                ] + reasons
+            assignments.append(Assignment(meeting_index=i, room_code=None, reasons=reasons))
     return assignments
