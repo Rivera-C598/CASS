@@ -1059,6 +1059,29 @@ def test_known_good_record_is_not_suspect():
         if r["room_code"] == "RM 29" and r["day"] == "MONDAY" and r["start_time"] == "09:00"
     ]
     assert matches[0]["suspect"] is False
+
+
+def test_suspect_block_with_missing_course_field_is_not_dropped(tmp_path):
+    # Same regression this project already found and fixed once in Task 8's
+    # faculty importer: a suspect block whose course cell is blank must still
+    # produce a record (with the suspect flag intact), not vanish silently.
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["C21"] = "Monday"
+    # C22 (course cell) intentionally left blank -> course_field will be None
+    ws["C23"] = "BSIT 1A - 26"
+    ws["C24"] = "RM 29"
+    # implausible hour (start_hour < 5) trips the suspect heuristic
+    ws["C25"] = "01:00 - 04:00"
+    path = tmp_path / "room_util_suspect_missing_course_test.xlsx"
+    wb.save(path)
+
+    records = parse_room_utilization_workbook(str(path))
+    assert len(records) == 1
+    assert records[0]["suspect"] is True
+    assert records[0]["course_code"] == ""
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -1085,11 +1108,11 @@ def parse_room_utilization_workbook(path: str) -> list[dict]:
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
         for block in scan_blocks(ws):
-            if not block.course_field:
+            if not block.course_field and not block.suspect:
                 continue
             records.append({
                 "room_code": sheet_name,
-                "course_code": block.course_field.lstrip("-").strip(),
+                "course_code": (block.course_field or "").lstrip("-").strip(),
                 "section": block.section_field,
                 "modality_field": block.room_field,  # may hold "Alternative Learning Modality ..."
                 "day": block.day,
@@ -1100,14 +1123,16 @@ def parse_room_utilization_workbook(path: str) -> list[dict]:
     return records
 ```
 
-**AMENDMENT (added after a Task 7 code-review finding):** same reasoning as Task 8 -- `"suspect": block.suspect` must be copied through. This file is where the suspect flag matters most in practice: real variable block height (Task 3/5) is confirmed present here at ~2.5% of blocks, unlike the faculty workbooks where it's 0%. `test_some_real_blocks_are_flagged_suspect` fails if this line is missing or wrong.
+**AMENDMENT (added after a Task 7 code-review finding, and folding in a Task 8 code-review fix pre-emptively):** `"suspect": block.suspect` must be copied through -- this file is where the suspect flag matters most in practice: real variable block height (Task 3/5) is confirmed present here at ~2.5% of blocks, unlike the faculty workbooks where it's 0%. `test_some_real_blocks_are_flagged_suspect` fails if this line is missing or wrong.
+
+Additionally, the guard is `if not block.course_field and not block.suspect: continue` (not a bare `if not block.course_field: continue`), and course_code uses `(block.course_field or "")`, matching the fix applied to Task 8's faculty importer after review found the bare guard silently drops a suspect block whose course_field happens to be None -- before the record (and its suspect key) is ever built, defeating the whole point of the flag. Since this file has real, confirmed suspect blocks (unlike the faculty files, which had zero), building it with the corrected guard from the start avoids reproducing a bug already found and fixed once.
 
 - [ ] **Step 4: Run test to verify it passes**
 
 ```bash
 pytest tests/importers/test_room_utilization_importer.py -v
 ```
-Expected: 5 passed
+Expected: 6 passed
 
 - [ ] **Step 5: Commit**
 
