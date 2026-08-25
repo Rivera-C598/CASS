@@ -5,6 +5,21 @@ import re
 # orderings (dash-before-year and dash-after-year) so this deliberately does
 # not anchor on the dash.
 YEAR_LEVEL_PATTERN = re.compile(r"(\d)[A-Z]")
+LETTERLESS_SECTION_PATTERN = re.compile(
+    r"(?<!\d)(?P<year>\d)(?P<night>\s*N)?\s*-\s*(?P<cohort>\d{2})\s*$",
+    re.IGNORECASE,
+)
+
+
+def normalize_section_code(section_code: str) -> str:
+    """Insert section `A` for confirmed-valid cohort codes lacking a letter."""
+    value = section_code.strip()
+    match = LETTERLESS_SECTION_PATTERN.search(value)
+    if not match:
+        return value
+    night = " N" if match.group("night") else ""
+    replacement = f"{match.group('year')}A{night} - {match.group('cohort')}"
+    return f"{value[:match.start()]}{replacement}"
 
 
 def parse_year_level(section_code: str) -> int | None:
@@ -15,7 +30,7 @@ def parse_year_level(section_code: str) -> int | None:
     (e.g. "315L") if a misaligned block (block_scanner's `suspect` flag) ever
     hands it the wrong field. Callers that receive a `suspect=True` raw record
     should reject it independent of what this function returns."""
-    match = YEAR_LEVEL_PATTERN.search(section_code)
+    match = YEAR_LEVEL_PATTERN.search(normalize_section_code(section_code))
     if match:
         return int(match.group(1))
     return None

@@ -1,9 +1,17 @@
 # tests/importers/test_faculty_importer.py
 from pathlib import Path
 
+import pytest
+
 from prototype.importers.faculty_importer import parse_faculty_workbook
 
 DATA_DIR = Path(__file__).parent.parent.parent / "CASS-context-xlsx-data"
+DAY_WORKBOOK = DATA_DIR / "COT DAY FACULTY SCHEDULE.xlsx"
+NIGHT_WORKBOOK = DATA_DIR / "COT NIGHT FACULTY SCHEDULE.xlsx"
+pytestmark = pytest.mark.skipif(
+    not DAY_WORKBOOK.exists() or not NIGHT_WORKBOOK.exists(),
+    reason="private real-workbook fixtures are not present",
+)
 
 
 def test_day_workbook_parses_without_error():
@@ -23,6 +31,9 @@ def test_day_workbook_contains_known_record():
     assert matches[0]["course_code"] == "PATHFit 2"
     assert matches[0]["section"] == "BIT COMP - 2C 26"
     assert matches[0]["room_field"] == "Kadasig Gym 4"
+    assert matches[0]["source_workbook"] == "COT DAY FACULTY SCHEDULE.xlsx"
+    assert matches[0]["source_sheet"] == "Alfoja, Kevin"
+    assert matches[0]["source_cell"]
 
 
 def test_night_workbook_parses_without_error():

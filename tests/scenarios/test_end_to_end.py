@@ -74,6 +74,9 @@ def test_end_to_end_pipeline(tmp_path):
     assert "ROOM - COMLAB 1" in wb.sheetnames
     assert "ROOM - RM 29" in wb.sheetnames
     assert "SUMMARY" in wb.sheetnames
+    summary_values = [cell.value for cell in wb["SUMMARY"]["A"] if cell.value]
+    assert "Solver status: OPTIMAL" in summary_values
+    assert "Optimal: YES" in summary_values
 
     # the Friday meeting must not appear on any ROOM sheet (forced ONLINE)
     friday_assignment = next(a for a in assignments if a.meeting_index == 2)
@@ -83,6 +86,13 @@ def test_end_to_end_pipeline(tmp_path):
     # resolve an Assignment.meeting_index back to an instructor/course/section
     # without re-running the pipeline (found in code review).
     assert meetings[friday_assignment.meeting_index].course_code == "AP6"
+    assert assignments.is_optimal is True
+
+
+def test_run_rejects_non_positive_time_limit(tmp_path):
+    with pytest.raises(ValueError, match="greater than zero"):
+        run([], "rooms.json", "sections.json", "profiles.json", None,
+            str(tmp_path / "out.xlsx"), time_limit_seconds=0)
 
 
 def test_run_creates_missing_output_directory(tmp_path):

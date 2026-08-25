@@ -1,5 +1,8 @@
 # CASS MVP (Phase 0-4 Merged) Implementation Plan
 
+> **Execution status:** Complete. The unchecked task boxes below are retained as the historical
+> TDD execution recipe; current operator instructions and verified commands live in `README.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Given real university faculty-schedule workbooks (or a hand-authored test subset), automatically allocate the best classroom/COMLAB/specialized-lab to each fixed class meeting — respecting capacity, resource requirements, first-year COMLAB priority, and the Friday-online policy — and export the result as `CASS_FINAL_SCHEDULE.xlsx`.

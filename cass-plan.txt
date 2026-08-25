@@ -1,6 +1,6 @@
 # CASS — Classroom Allocation & Scheduling System
 
-> **Project Status:** Planning / Requirements Discovery  
+> **Project Status:** Fixed-timetable room-allocation MVP operational; later phases remain planned
 > **Document Version:** 0.1  
 > **Project Type:** University Academic Scheduling and Resource Optimization System
 
@@ -1597,43 +1597,18 @@ Policy override concept         ✓
 Repair Mode concept             ✓
 Technical direction selected    ✓
 Current stage:
-PHASE 0 / PHASE 1
-Requirements Discovery
-+
-Data Normalization
+PHASES 0-4 MVP IMPLEMENTED
+Real XLSX import + normalization + validation reporting +
+CP-SAT room/resource allocation + Excel export + CLI.
 67. Immediate Next Objective
 The next technical objective is:
-Reverse-engineer the real university Excel workbooks into CASS's canonical data format.
-
-Existing workbooks:
-COT DAY FACULTY SCHEDULE.xlsx
-
-COT NIGHT FACULTY SCHEDULE.xlsx
-
-DAY and NIGHT CLASS ROOM UTILIZATION.xlsx
-Tasks:
-1. inspect workbook structures;
-2. identify instructor records;
-3. identify courses;
-4. identify sections;
-5. identify days;
-6. identify start/end times;
-7. identify rooms;
-8. identify modalities;
-9. identify night/weekend patterns;
-10. convert everything to normalized records;
-11. validate extraction;
-12. create the first formal Rule Catalogue.
-After this:
-Normalized Data
-      ↓
-Validator
-      ↓
-OR-Tools Prototype
-      ↓
-Room Allocation
-      ↓
-CASS_FINAL_SCHEDULE.xlsx
+Calibrate and approve production input data:
+1. authoritative room capacities, types, and installed resources;
+2. authoritative section headcounts;
+3. approved course resource profiles;
+4. room/course/section aliases and comparison scope for cross-validating the
+   room-utilization workbook against faculty-derived meetings;
+5. one stored, reproducible real-run manifest and reviewed final workbook.
 68. First Major Success Criterion
 CASS's first meaningful success is:
 Given one department's existing faculty schedules, course-section assignments, available rooms, room capabilities, course resource requirements, and university rules, automatically allocate the best physical classrooms/resources without conflicts and export the result as a usable Excel workbook.
@@ -1695,15 +1670,9 @@ The scheduling engine is CASS.
 The website is the interface around it.
 72. Next Action
 Proceed with:
-CASS Phase 1 — Real Data Normalization
-The next development session should:
-1. inspect the existing university workbooks;
-2. document every workbook format;
-3. define the canonical CASS schemas;
-4. implement Excel parsers;
-5. normalize real scheduling records;
-6. build validation reports;
-7. start rule-catalogue.md;
-8. prepare the first OR-Tools room-allocation experiment.
+CASS MVP production-data calibration and acceptance testing.
+Use the reproducible demo first, then replace demo JSON with approved university
+room, section, and course-profile data. Treat a real output as final only when the
+SUMMARY sheet reports OPTIMAL and the CONFLICTS sheet has no unresolved error.
 Do not build the Django/React application yet.
 End of CASS Project Plan — v0.1

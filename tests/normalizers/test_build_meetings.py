@@ -43,6 +43,12 @@ def test_build_meeting_returns_none_for_unparseable_section():
     assert build_meeting(_raw(section="NO YEAR HERE")) is None
 
 
+def test_build_meeting_normalizes_letterless_section_to_a():
+    meeting = build_meeting(_raw(section="BSEE 1 N - 26"))
+    assert meeting.section == "BSEE 1A N - 26"
+    assert meeting.year_level == 1
+
+
 def test_build_meetings_splits_good_and_rejected():
     raw_records = [_raw(), _raw(section="NO YEAR HERE")]
     meetings, rejected = build_meetings(raw_records)
@@ -61,3 +67,13 @@ def test_build_meetings_routes_suspect_records_to_rejected():
     assert len(meetings) == 1
     assert len(rejected) == 1
     assert rejected[0]["suspect"] is True
+
+
+def test_build_meeting_returns_none_for_malformed_time():
+    assert build_meeting(_raw(start_time="09:99")) is None
+
+
+def test_build_meeting_returns_none_for_missing_required_field():
+    raw = _raw()
+    del raw["instructor"]
+    assert build_meeting(raw) is None

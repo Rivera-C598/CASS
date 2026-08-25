@@ -188,3 +188,35 @@ def test_time_limited_result_carries_honest_caveat(monkeypatch):
     unassigned = [a for a in assignments if a.room_code is None]
     assert len(unassigned) == 1
     assert any("time limit" in r and "may be inaccurate" in r for r in unassigned[0].reasons)
+
+
+def test_hybrid_meetings_consume_physical_rooms():
+    meetings = [
+        _meeting("A", "BSIT 1A", modality="HYBRID"),
+        _meeting("B", "BSIT 1B", modality="HYBRID"),
+    ]
+    rooms = [Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM")]
+    result = solve_room_allocation(meetings, rooms, {}, {})
+    assert sum(a.room_code is not None for a in result) == 1
+    assert result.status == "OPTIMAL"
+    assert result.is_optimal is True
+    assert result.wall_time_seconds >= 0
+
+
+def test_time_limited_all_assigned_still_exposes_non_optimal_status(monkeypatch):
+    from ortools.sat.python import cp_model as _cp_model
+
+    original_solve = _cp_model.CpSolver.Solve
+
+    def _fake_solve(self, model):
+        original_solve(self, model)
+        return _cp_model.FEASIBLE
+
+    monkeypatch.setattr(_cp_model.CpSolver, "Solve", _fake_solve)
+    meetings = [_meeting("A", "BSIT 1A")]
+    rooms = [Room(room_code="RM 29", building="COT", capacity=45, room_type="CLASSROOM")]
+    result = solve_room_allocation(meetings, rooms, {}, {})
+    assert result[0].room_code == "RM 29"
+    assert result.status == "FEASIBLE"
+    assert result.is_optimal is False
+    assert result.time_limit_reached is True

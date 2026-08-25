@@ -25,6 +25,30 @@ class Assignment(BaseModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+class SolverResult(BaseModel):
+    """Allocation plus the evidence needed to judge whether it is final.
+
+    Sequence methods preserve the original list-like API while callers migrate
+    to the explicit `assignments` field.
+    """
+    assignments: list[Assignment] = Field(default_factory=list)
+    status: str
+    is_optimal: bool
+    time_limit_reached: bool = False
+    wall_time_seconds: float = 0.0
+    objective_value: float | None = None
+    best_objective_bound: float | None = None
+
+    def __iter__(self):
+        return iter(self.assignments)
+
+    def __len__(self) -> int:
+        return len(self.assignments)
+
+    def __getitem__(self, index):
+        return self.assignments[index]
+
+
 def _resource_bonus(profile: CourseProfile, room: Room) -> int:
     bonus = 0
     is_comlab = room.room_type == "COMPUTER_LAB"
@@ -81,15 +105,17 @@ def solve_room_allocation(
     rooms: list[Room],
     sections: dict[str, Section],
     course_profiles: dict[str, CourseProfile],
-    time_limit_seconds: int = 120,
-) -> list[Assignment]:
+    time_limit_seconds: float = 120,
+) -> SolverResult:
     model = cp_model.CpModel()
     assign_vars: dict[tuple[int, str], cp_model.IntVar] = {}
     unassigned_vars: dict[int, cp_model.IntVar] = {}
     intervals_by_room: dict[str, list] = {room.room_code: [] for room in rooms}
-    f2f_indices = [i for i, m in enumerate(meetings) if m.modality == "F2F"]
+    # HYBRID still has a physical attendance component, so it consumes a room
+    # and participates in NoOverlap exactly like F2F. ONLINE/ALM do not.
+    physical_indices = [i for i, m in enumerate(meetings) if m.modality in {"F2F", "HYBRID"}]
 
-    for i in f2f_indices:
+    for i in physical_indices:
         meeting = meetings[i]
         section = get_section(sections, meeting.section)
         profile = get_course_profile(course_profiles, meeting.course_code)
@@ -112,7 +138,7 @@ def solve_room_allocation(
             model.AddNoOverlap(intervals)
 
     objective_terms = []
-    for i in f2f_indices:
+    for i in physical_indices:
         meeting = meetings[i]
         section = get_section(sections, meeting.section)
         profile = get_course_profile(course_profiles, meeting.course_code)
@@ -148,6 +174,8 @@ def solve_room_allocation(
     solver.parameters.max_time_in_seconds = time_limit_seconds
     solver.parameters.num_search_workers = 8
     status = solver.Solve(model)
+    status_name = solver.StatusName(status)
+    wall_time = solver.WallTime()
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         # The model is provably always feasible (every meeting's escape-valve
@@ -161,14 +189,19 @@ def solve_room_allocation(
         status_name = solver.StatusName(status)
         assignments = []
         for i, meeting in enumerate(meetings):
-            if i not in f2f_indices:
+            if i not in physical_indices:
                 assignments.append(Assignment(meeting_index=i, room_code=meeting.room, reasons=[]))
             else:
                 assignments.append(Assignment(
                     meeting_index=i, room_code=None,
                     reasons=[f"solver did not converge (status: {status_name})"],
                 ))
-        return assignments
+        return SolverResult(
+            assignments=assignments,
+            status=status_name,
+            is_optimal=False,
+            wall_time_seconds=wall_time,
+        )
 
     # status == FEASIBLE means the time limit was hit before the solver could
     # prove optimality -- a real result exists, but explain_unsatisfied()'s
@@ -182,7 +215,7 @@ def solve_room_allocation(
 
     assignments = []
     for i, meeting in enumerate(meetings):
-        if i not in f2f_indices:
+        if i not in physical_indices:
             assignments.append(Assignment(meeting_index=i, room_code=meeting.room, reasons=[]))
             continue
         section = get_section(sections, meeting.section)
@@ -205,4 +238,12 @@ def solve_room_allocation(
                     "time_limit_seconds may resolve this."
                 ] + reasons
             assignments.append(Assignment(meeting_index=i, room_code=None, reasons=reasons))
-    return assignments
+    return SolverResult(
+        assignments=assignments,
+        status=status_name,
+        is_optimal=status == cp_model.OPTIMAL,
+        time_limit_reached=time_limited,
+        wall_time_seconds=wall_time,
+        objective_value=solver.ObjectiveValue(),
+        best_objective_bound=solver.BestObjectiveBound(),
+    )

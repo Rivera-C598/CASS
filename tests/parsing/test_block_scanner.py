@@ -85,6 +85,7 @@ def test_scan_blocks_fixed_grid():
     assert b.section_field == "BIT COMP - 2C 26"
     assert b.room_field == "Kadasig Gym 4"
     assert b.suspect is False
+    assert b.source_cell == "C25"
 
 
 def test_scan_blocks_irregular_grid_finds_both_blocks():

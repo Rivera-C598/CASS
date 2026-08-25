@@ -9,7 +9,7 @@ def _overlaps(a: Meeting, b: Meeting) -> bool:
     return a_start < b_end and b_start < a_end
 
 
-def detect_conflicts(meetings: list[Meeting]) -> ValidationReport:
+def detect_conflicts(meetings: list[Meeting], include_room_conflicts: bool = True) -> ValidationReport:
     report = ValidationReport()
     seen = set()
     for meeting in meetings:
@@ -33,7 +33,7 @@ def detect_conflicts(meetings: list[Meeting]) -> ValidationReport:
                 report.add("ERROR", "SECTION_CONFLICT",
                             f"{a.section} double-booked {a.day} "
                             f"{a.start_time}-{a.end_time} vs {b.start_time}-{b.end_time}")
-            if a.room and a.room == b.room:
+            if include_room_conflicts and a.room and a.room == b.room:
                 report.add("ERROR", "ROOM_CONFLICT",
                             f"{a.room} double-booked {a.day} "
                             f"{a.start_time}-{a.end_time} vs {b.start_time}-{b.end_time}")

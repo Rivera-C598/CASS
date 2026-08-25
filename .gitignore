@@ -3,4 +3,10 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-output/*.xlsx
+output/
+sessions/
+CASS-context-xlsx-data/
+sample-data/extracted/
+sample-data/operational/
+sample-data/corrections.approved.json
+sample-data/operational_assumptions.approved.json

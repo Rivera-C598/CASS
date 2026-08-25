@@ -14,6 +14,7 @@ class RawBlock:
     section_field: str | None
     room_field: str | None
     suspect: bool = False
+    source_cell: str | None = None
 
 
 def find_day_columns(worksheet) -> dict[int, str]:
@@ -93,5 +94,6 @@ def scan_blocks(worksheet) -> list[RawBlock]:
                 section_field=section_field,
                 room_field=room_field,
                 suspect=suspect,
+                source_cell=cell.coordinate,
             ))
     return blocks

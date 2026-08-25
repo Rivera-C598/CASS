@@ -28,6 +28,12 @@ def test_room_double_booking_detected():
     assert any(f.category == "ROOM_CONFLICT" for f in report.findings)
 
 
+def test_room_conflicts_can_be_ignored_when_source_rooms_are_non_authoritative():
+    meetings = [_meeting(instructor="A"), _meeting(instructor="B", section="BSIT 1B")]
+    report = detect_conflicts(meetings, include_room_conflicts=False)
+    assert not any(f.category == "ROOM_CONFLICT" for f in report.findings)
+
+
 def test_section_double_booking_detected():
     meetings = [_meeting(), _meeting(instructor="B", room="RM 30")]
     report = detect_conflicts(meetings)

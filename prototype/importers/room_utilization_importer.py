@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import openpyxl
 from prototype.parsing.block_scanner import scan_blocks
 
@@ -34,5 +36,8 @@ def parse_room_utilization_workbook(path: str) -> list[dict]:
                 "start_time": block.start_time,
                 "end_time": block.end_time,
                 "suspect": block.suspect,
+                "source_workbook": Path(path).name,
+                "source_sheet": sheet_name,
+                "source_cell": block.source_cell,
             })
     return records

@@ -1,0 +1,12 @@
+[
+  {
+    "room_code": "REPLACE_WITH_REAL_ROOM_CODE",
+    "building": "REPLACE_WITH_REAL_BUILDING",
+    "capacity": 40,
+    "room_type": "CLASSROOM",
+    "resources": {
+      "projector": true,
+      "internet": true
+    }
+  }
+]

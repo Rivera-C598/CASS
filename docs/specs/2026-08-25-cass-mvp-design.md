@@ -1,6 +1,6 @@
 # CASS MVP Design — Phase 0-4 Merged: Real-Data Room & Resource Allocator
 
-> **Status:** Approved (brainstorming phase)
+> **Status:** Implemented and operational as a fixed-timetable room allocator
 > **Date:** 2026-08-25
 > **Scope:** First buildable slice of CASS. Corresponds to doc `cass-plan.txt` Phases 0-4, merged.
 > **Parent doc:** `../../cass-plan.txt` (project plan v0.1)

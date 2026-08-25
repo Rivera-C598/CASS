@@ -52,3 +52,40 @@ def test_course_profile_allows_one_required_plus_min_resources():
     p = CourseProfile(course_code="X", specialized_requirement="REQUIRED", min_resources={"computers": 10})
     assert p.specialized_requirement == "REQUIRED"
     assert p.min_resources["computers"] == 10
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("start_time", "garbage"), ("end_time", "09:99")],
+)
+def test_meeting_rejects_malformed_times(field, value):
+    data = dict(
+        instructor="A", course_code="PC318", section="BSIT 3A", year_level=3,
+        day="MONDAY", start_time="09:00", end_time="12:00", modality="F2F",
+    )
+    data[field] = value
+    with pytest.raises(ValidationError):
+        Meeting(**data)
+
+
+def test_meeting_rejects_non_positive_duration():
+    with pytest.raises(ValidationError, match="end_time must be later"):
+        Meeting(
+            instructor="A", course_code="PC318", section="BSIT 3A", year_level=3,
+            day="MONDAY", start_time="12:00", end_time="09:00", modality="F2F",
+        )
+
+
+def test_meeting_rejects_room_for_online_modality():
+    with pytest.raises(ValidationError, match="cannot carry a physical room"):
+        Meeting(
+            instructor="A", course_code="AP6", section="BSIT 3A", year_level=3,
+            day="FRIDAY", start_time="13:00", end_time="16:00", modality="ONLINE", room="RM 29",
+        )
+
+
+def test_room_and_section_require_positive_capacity():
+    with pytest.raises(ValidationError):
+        Room(room_code="R", building="COT", capacity=0, room_type="CLASSROOM")
+    with pytest.raises(ValidationError):
+        Section(section_code="S", headcount=0)

@@ -1,28 +1,65 @@
+import re
+
 import xlsxwriter
 from prototype.models import Meeting
 from prototype.solver.room_allocator import Assignment
 
 DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
-# Widened from 07:00 after code review found a real record (COT DAY FACULTY
-# SCHEDULE.xlsx, "Bataluna, Vincent Jay", Saturday 06:00-09:00) starting before
-# the original 07:00 grid start -- that meeting silently vanished with zero
-# trace, since xlsxwriter's write()/merge_range() return -1 on an out-of-bounds
-# row rather than raising. Widened, not made unbounded: anything still outside
-# this window is defensively skipped and reported (see _write_grid_sheet),
-# never silently dropped.
-GRID_START_MINUTES = 6 * 60     # 06:00
+DEFAULT_GRID_START_MINUTES = 7 * 60  # Normal university schedule start: 07:00.
+# A real source record (Bataluna, Vincent Jay, Saturday 06:00-09:00) starts
+# earlier. Only sheets containing an early meeting widen back to 06:00, so the
+# ordinary printed schedule stays compact without hiding valid source data.
+EARLIEST_GRID_START_MINUTES = 6 * 60
 GRID_END_MINUTES = 22 * 60      # 22:00
 SLOT_MINUTES = 15
+LUNCH_START_MINUTES = 12 * 60
+LUNCH_END_MINUTES = 13 * 60
 
 
-def _row_for_time(hhmm: str) -> int:
+def _minutes_for_time(hhmm: str) -> int:
     hours, minutes = map(int, hhmm.split(":"))
-    total = hours * 60 + minutes
-    return (total - GRID_START_MINUTES) // SLOT_MINUTES
+    return hours * 60 + minutes
 
 
-def _write_grid_sheet(workbook, sheet_name: str, entries: list[tuple[Meeting, str]]) -> list[str]:
-    """entries: (meeting, label_text) pairs to place on this sheet's day/time grid.
+def _row_for_time(hhmm: str, grid_start_minutes: int) -> int:
+    return (_minutes_for_time(hhmm) - grid_start_minutes) // SLOT_MINUTES
+
+
+INVALID_SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
+
+
+def _unique_sheet_name(desired: str, used_names: set[str]) -> str:
+    """Return a valid, case-insensitively unique Excel worksheet name."""
+    cleaned = INVALID_SHEET_CHARS.sub("-", desired).strip("'").strip() or "SHEET"
+    candidate = cleaned[:31]
+    counter = 2
+    while candidate.casefold() in used_names:
+        suffix = f"~{counter}"
+        candidate = f"{cleaned[:31 - len(suffix)]}{suffix}"
+        counter += 1
+    used_names.add(candidate.casefold())
+    return candidate
+
+
+def _schedule_title(sheet_name: str) -> str:
+    """Human-readable title kept in the printed grid, independent of tab truncation."""
+    for prefix, label in (
+        ("ROOM - ", "ROOM SCHEDULE"),
+        ("INSTR - ", "INSTRUCTOR SCHEDULE"),
+        ("SEC - ", "SECTION SCHEDULE"),
+    ):
+        if sheet_name.startswith(prefix):
+            return f"{label} — {sheet_name.removeprefix(prefix)}"
+    return sheet_name
+
+
+def _write_grid_sheet(
+    workbook,
+    sheet_name: str,
+    entries: list[tuple[Meeting, str, bool]],
+    used_sheet_names: set[str] | None = None,
+) -> list[str]:
+    """entries: (meeting, label_text, is_unassigned) values for the time grid.
 
     Returns a list of human-readable descriptions of any entry that could not be
     placed -- either because its time falls outside the grid window, or because
@@ -31,53 +68,112 @@ def _write_grid_sheet(workbook, sheet_name: str, entries: list[tuple[Meeting, st
     time -- a data problem the validator should already have flagged, but the
     exporter must never crash or silently drop rather than trust that upstream
     gate ran). Never raises for either condition; both are reported instead."""
-    worksheet = workbook.add_worksheet(sheet_name[:31])  # Excel's 31-char sheet-name limit
-    header_fmt = workbook.add_format({"bold": True, "align": "center", "border": 1})
-    cell_fmt = workbook.add_format({"text_wrap": True, "align": "center", "valign": "vcenter", "border": 1})
-    time_fmt = workbook.add_format({"bold": True, "border": 1})
+    if used_sheet_names is None:
+        used_sheet_names = {ws.name.casefold() for ws in workbook.worksheets()}
+    actual_sheet_name = _unique_sheet_name(sheet_name, used_sheet_names)
+    worksheet = workbook.add_worksheet(actual_sheet_name)
+    has_early_meeting = any(
+        _minutes_for_time(meeting.start_time) < DEFAULT_GRID_START_MINUTES
+        for meeting, _, _ in entries
+    )
+    grid_start_minutes = (
+        EARLIEST_GRID_START_MINUTES if has_early_meeting
+        else DEFAULT_GRID_START_MINUTES
+    )
+    title_fmt = workbook.add_format({
+        "bold": True, "align": "left", "valign": "vcenter",
+        "font_size": 15, "font_color": "#FFFFFF", "bg_color": "#17365D",
+        "border": 1,
+    })
+    header_fmt = workbook.add_format({
+        "bold": True, "align": "center", "valign": "vcenter",
+        "font_color": "#FFFFFF", "bg_color": "#1F4E78", "border": 1,
+    })
+    cell_fmt = workbook.add_format({
+        "text_wrap": True, "align": "center", "valign": "vcenter",
+        "bg_color": "#EAF2F8", "border": 1,
+    })
+    unassigned_fmt = workbook.add_format({
+        "text_wrap": True, "align": "center", "valign": "vcenter",
+        "bg_color": "#FCE8E6", "font_color": "#9C0006",
+        "border": 1, "border_color": "#C00000",
+    })
+    time_fmt = workbook.add_format({"bold": True, "bg_color": "#D9EAF7", "border": 1})
+    grid_fmt = workbook.add_format({
+        "bg_color": "#FFFFFF", "border": 1, "border_color": "#C7D2DC",
+    })
+    lunch_fmt = workbook.add_format({
+        "bg_color": "#FFF2CC", "border": 1, "border_color": "#D6B656",
+    })
+    lunch_time_fmt = workbook.add_format({
+        "bold": True, "bg_color": "#F4B183", "border": 1,
+        "border_color": "#D6B656",
+    })
 
-    worksheet.write(0, 0, "TIME", header_fmt)
+    worksheet.hide_gridlines(2)
+    worksheet.freeze_panes(2, 1)
+    worksheet.set_landscape()
+    worksheet.fit_to_pages(1, 0)
+    worksheet.center_horizontally()
+    worksheet.set_margins(left=0.25, right=0.25, top=0.4, bottom=0.4)
+    worksheet.repeat_rows(0, 1)
+    worksheet.set_row(0, 30)
+    worksheet.set_row(1, 24)
+
+    worksheet.merge_range(0, 0, 0, len(DAYS), _schedule_title(sheet_name), title_fmt)
+    worksheet.write(1, 0, "TIME", header_fmt)
     for col, day in enumerate(DAYS, start=1):
-        worksheet.write(0, col, day.title(), header_fmt)
+        worksheet.write(1, col, day.title(), header_fmt)
 
-    total_rows = (GRID_END_MINUTES - GRID_START_MINUTES) // SLOT_MINUTES
+    total_rows = (GRID_END_MINUTES - grid_start_minutes) // SLOT_MINUTES
     for r in range(total_rows):
-        minutes = GRID_START_MINUTES + r * SLOT_MINUTES
-        worksheet.write(r + 1, 0, f"{minutes // 60:02d}:{minutes % 60:02d}", time_fmt)
+        minutes = grid_start_minutes + r * SLOT_MINUTES
+        is_lunch = LUNCH_START_MINUTES <= minutes < LUNCH_END_MINUTES
+        worksheet.write(
+            r + 2, 0, f"{minutes // 60:02d}:{minutes % 60:02d}",
+            lunch_time_fmt if is_lunch else time_fmt,
+        )
+        # Explicitly format the entire usable timetable rather than relying on
+        # Excel gridlines (which this workbook intentionally hides). This keeps
+        # every 15-minute row traceable across the week, including blank cells.
+        for col in range(1, len(DAYS) + 1):
+            worksheet.write_blank(r + 2, col, None, lunch_fmt if is_lunch else grid_fmt)
 
     skipped: list[str] = []
     occupied: set[tuple[int, int]] = set()  # (row, col) cells already claimed on this sheet
 
-    for meeting, label in entries:
+    for meeting, label, is_unassigned in entries:
         col = DAYS.index(meeting.day) + 1
-        start_row = _row_for_time(meeting.start_time) + 1
-        end_row = _row_for_time(meeting.end_time) + 1
+        start_row = _row_for_time(meeting.start_time, grid_start_minutes) + 2
+        end_row = _row_for_time(meeting.end_time, grid_start_minutes) + 2
 
-        if start_row < 1 or end_row > total_rows + 1 or end_row <= start_row:
+        if start_row < 2 or end_row > total_rows + 2 or end_row <= start_row:
             skipped.append(
-                f"{sheet_name}: could not place {meeting.instructor}/{meeting.course_code}/"
+                f"{actual_sheet_name}: could not place {meeting.instructor}/{meeting.course_code}/"
                 f"{meeting.section} {meeting.day} {meeting.start_time}-{meeting.end_time} "
-                f"(outside {GRID_START_MINUTES // 60:02d}:00-{GRID_END_MINUTES // 60:02d}:00 grid window)"
+                f"(outside {grid_start_minutes // 60:02d}:00-{GRID_END_MINUTES // 60:02d}:00 grid window)"
             )
             continue
 
         claimed_cells = {(r, col) for r in range(start_row, end_row)}
         if claimed_cells & occupied:
             skipped.append(
-                f"{sheet_name}: could not place {meeting.instructor}/{meeting.course_code}/"
+                f"{actual_sheet_name}: could not place {meeting.instructor}/{meeting.course_code}/"
                 f"{meeting.section} {meeting.day} {meeting.start_time}-{meeting.end_time} "
                 f"(overlaps another entry already on this sheet)"
             )
             continue
         occupied |= claimed_cells
 
+        entry_fmt = unassigned_fmt if is_unassigned else cell_fmt
         if end_row - start_row <= 1:
-            worksheet.write(start_row, col, label, cell_fmt)
+            worksheet.write(start_row, col, label, entry_fmt)
         else:
-            worksheet.merge_range(start_row, col, end_row - 1, col, label, cell_fmt)
+            worksheet.merge_range(start_row, col, end_row - 1, col, label, entry_fmt)
 
     worksheet.set_column(0, 0, 10)
     worksheet.set_column(1, 7, 22)
+    worksheet.print_area(0, 0, total_rows + 1, len(DAYS))
     return skipped
 
 
@@ -88,25 +184,36 @@ def write_schedule_workbook(
     conflicts_findings: list[str],
     summary_lines: list[str],
 ) -> None:
-    """Known limitation: sheet names are truncated to Excel's 31-character limit
-    with no de-duplication -- at real-university scale (long instructor names,
-    many similarly-named rooms) this can collide. Not solved in this MVP slice;
-    flag for a follow-up if it happens with real data.
-
-    `conflicts_findings` is extended in place with any entry `_write_grid_sheet`
+    """`conflicts_findings` is extended in place with any entry `_write_grid_sheet`
     had to skip (out-of-grid time, or an overlap it caught defensively) -- these
     land on the CONFLICTS sheet rather than vanishing or crashing the export."""
     workbook = xlsxwriter.Workbook(output_path)
+    used_sheet_names = {"conflicts", "summary"}
 
-    by_room: dict[str, list[tuple[Meeting, str]]] = {}
-    by_instructor: dict[str, list[tuple[Meeting, str]]] = {}
-    by_section: dict[str, list[tuple[Meeting, str]]] = {}
+    by_room: dict[str, list[tuple[Meeting, str, bool]]] = {}
+    by_instructor: dict[str, list[tuple[Meeting, str, bool]]] = {}
+    by_section: dict[str, list[tuple[Meeting, str, bool]]] = {}
 
     for assignment in assignments:
         meeting = meetings[assignment.meeting_index]
-        label = f"{meeting.course_code}\n{meeting.section}\n{meeting.instructor}"
-        by_instructor.setdefault(meeting.instructor, []).append((meeting, label))
-        by_section.setdefault(meeting.section, []).append((meeting, label))
+        is_unassigned_physical = (
+            assignment.room_code is None and meeting.modality in {"F2F", "HYBRID"}
+        )
+        if assignment.room_code:
+            location = f"{assignment.room_code} · {meeting.modality}"
+        elif is_unassigned_physical:
+            location = f"UNASSIGNED · {meeting.modality}"
+        else:
+            location = meeting.modality
+        room_label = f"{meeting.course_code}\n{meeting.section}\n{meeting.instructor}"
+        instructor_label = f"{meeting.course_code}\n{meeting.section}\n{location}"
+        section_label = f"{meeting.course_code}\n{meeting.instructor}\n{location}"
+        by_instructor.setdefault(meeting.instructor, []).append(
+            (meeting, instructor_label, is_unassigned_physical)
+        )
+        by_section.setdefault(meeting.section, []).append(
+            (meeting, section_label, is_unassigned_physical)
+        )
         # Only a solver-CONFIRMED assignment goes on a ROOM sheet -- never fall back
         # to the meeting's raw pre-solve room field. That fallback (found in review)
         # let an unassigned meeting (the solver's escape valve firing, which
@@ -117,23 +224,44 @@ def write_schedule_workbook(
         # ever contain solver-confirmed placements, which NoOverlap already
         # guarantees never overlap each other.
         if assignment.room_code:
-            by_room.setdefault(assignment.room_code, []).append((meeting, label))
+            by_room.setdefault(assignment.room_code, []).append((meeting, room_label, False))
 
     for room_code, entries in by_room.items():
-        conflicts_findings.extend(_write_grid_sheet(workbook, f"ROOM - {room_code}", entries))
+        conflicts_findings.extend(_write_grid_sheet(
+            workbook, f"ROOM - {room_code}", entries, used_sheet_names,
+        ))
     for instructor, entries in by_instructor.items():
-        conflicts_findings.extend(_write_grid_sheet(workbook, f"INSTR - {instructor}", entries))
+        conflicts_findings.extend(_write_grid_sheet(
+            workbook, f"INSTR - {instructor}", entries, used_sheet_names,
+        ))
     for section, entries in by_section.items():
-        conflicts_findings.extend(_write_grid_sheet(workbook, f"SEC - {section}", entries))
+        conflicts_findings.extend(_write_grid_sheet(
+            workbook, f"SEC - {section}", entries, used_sheet_names,
+        ))
 
     conflicts_sheet = workbook.add_worksheet("CONFLICTS")
-    conflicts_sheet.write(0, 0, "Finding")
+    title_fmt = workbook.add_format({
+        "bold": True, "font_color": "#FFFFFF", "bg_color": "#9C0006",
+        "align": "left", "border": 1,
+    })
+    body_fmt = workbook.add_format({"text_wrap": True, "valign": "top"})
+    conflicts_sheet.hide_gridlines(2)
+    conflicts_sheet.freeze_panes(1, 0)
+    conflicts_sheet.write(0, 0, "Finding", title_fmt)
     for i, line in enumerate(conflicts_findings, start=1):
-        conflicts_sheet.write(i, 0, line)
+        conflicts_sheet.write(i, 0, line, body_fmt)
+    conflicts_sheet.set_column(0, 0, 120)
 
     summary_sheet = workbook.add_worksheet("SUMMARY")
-    summary_sheet.write(0, 0, "Summary")
+    summary_title_fmt = workbook.add_format({
+        "bold": True, "font_color": "#FFFFFF", "bg_color": "#1F4E78",
+        "align": "left", "border": 1,
+    })
+    summary_body_fmt = workbook.add_format({"font_size": 11})
+    summary_sheet.hide_gridlines(2)
+    summary_sheet.write(0, 0, "CASS Allocation Summary", summary_title_fmt)
     for i, line in enumerate(summary_lines, start=1):
-        summary_sheet.write(i, 0, line)
+        summary_sheet.write(i, 0, line, summary_body_fmt)
+    summary_sheet.set_column(0, 0, 48)
 
     workbook.close()

@@ -1,10 +1,16 @@
 # tests/importers/test_room_utilization_importer.py
 from pathlib import Path
 
+import pytest
+
 from prototype.importers.room_utilization_importer import parse_room_utilization_workbook
 
 DATA_DIR = Path(__file__).parent.parent.parent / "CASS-context-xlsx-data"
 WORKBOOK = str(DATA_DIR / "DAY and NIGHT CLASS ROOM UTILIZATION.xlsx")
+pytestmark = pytest.mark.skipif(
+    not Path(WORKBOOK).exists(),
+    reason="private real-workbook fixture is not present",
+)
 
 
 def test_parses_without_error():
@@ -21,6 +27,9 @@ def test_known_monday_record_in_rm29():
     assert len(matches) == 1
     assert matches[0]["course_code"] == "CompTech 213"
     assert matches[0]["section"] == "BIT COMP - 2A 26"
+    assert matches[0]["source_workbook"] == "DAY and NIGHT CLASS ROOM UTILIZATION.xlsx"
+    assert matches[0]["source_sheet"] == "RM 29"
+    assert matches[0]["source_cell"]
 
 
 def test_friday_shows_alm_modality_text_in_rm29():
