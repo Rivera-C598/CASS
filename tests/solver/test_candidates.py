@@ -53,3 +53,11 @@ def test_meets_min_resources_bool_flag():
     room = _rooms()[1]
     room.resources["internet"] = False
     assert meets_min_resources(room, {"internet": 1}) is False
+
+
+def test_meets_min_resources_key_entirely_absent_fails():
+    # Most real rooms won't enumerate every possible resource key -- a required
+    # resource that's simply missing from room.resources (not present-as-False)
+    # must still fail the check, not be silently treated as satisfied.
+    room = _rooms()[0]  # RM 29, resources={} (a CLASSROOM lists none)
+    assert meets_min_resources(room, {"projector": 1}) is False

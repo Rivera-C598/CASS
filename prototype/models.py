@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Day = Literal["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
 Modality = Literal["F2F", "ONLINE", "ALM", "HYBRID"]
@@ -38,3 +38,21 @@ class CourseProfile(BaseModel):
     specialized_resource: str | None = None
     specialized_requirement: ResourceLevel = "NOT_NEEDED"
     min_resources: dict[str, int] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _reject_conflicting_required_room_types(self) -> "CourseProfile":
+        # RoomType is single-valued (a room is COMPUTER_LAB *or* SPECIALIZED_LAB,
+        # never both) -- so both fields REQUIRED simultaneously is structurally
+        # unsatisfiable: candidate_rooms would always return [], silently
+        # indistinguishable from a genuine room shortage. The correct pattern for
+        # "a REQUIRED specialized room that also needs N computers" is
+        # specialized_requirement="REQUIRED" + min_resources={"computers": N},
+        # not both requirement fields set to REQUIRED.
+        if self.comlab_requirement == "REQUIRED" and self.specialized_requirement == "REQUIRED":
+            raise ValueError(
+                f"{self.course_code}: comlab_requirement and specialized_requirement "
+                "cannot both be REQUIRED -- a room can't be both COMPUTER_LAB and "
+                "SPECIALIZED_LAB. Use min_resources for an additional quantity "
+                "requirement on top of a single REQUIRED room type instead."
+            )
+        return self
