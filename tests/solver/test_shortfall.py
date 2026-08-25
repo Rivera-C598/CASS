@@ -1,4 +1,5 @@
 from prototype.models import Meeting, Room, CourseProfile
+from prototype.solver.room_allocator import Assignment
 from prototype.solver.shortfall import compute_comlab_shortfall
 
 
@@ -67,3 +68,66 @@ def test_required_and_strongly_preferred_demand_both_counted():
     }
     result = compute_comlab_shortfall(meetings, [], profiles)
     assert result["demand_minutes"] == 120 + 90
+
+
+def test_post_allocation_metrics_subtract_all_comlab_occupancy():
+    meetings = [
+        _meeting("PLAIN", "07:00", "10:00"),
+        _meeting("PROG101", "10:00", "12:00"),
+    ]
+    rooms = [Room(
+        room_code="COMLAB 1", building="COT", capacity=40,
+        room_type="COMPUTER_LAB", owner_instructor="A",
+    )]
+    profiles = {
+        "PROG101": CourseProfile(course_code="PROG101", comlab_requirement="REQUIRED"),
+    }
+    assignments = [
+        Assignment(meeting_index=0, room_code="COMLAB 1"),
+        Assignment(meeting_index=1, room_code=None),
+    ]
+
+    result = compute_comlab_shortfall(meetings, rooms, profiles, assignments)
+    assert result["booked_minutes"] == 180
+    assert result["residual_available_minutes"] == 12 * 60 * 6 - 180
+    assert result["unserved_demand_minutes"] == 120
+
+
+def test_comlab_assignment_serves_demand_and_hybrid_counts():
+    meeting = Meeting(
+        instructor="A", course_code="PROG101", section="BSIT 1A", year_level=1,
+        day="MONDAY", start_time="09:00", end_time="11:00", modality="HYBRID", room=None,
+    )
+    rooms = [Room(
+        room_code="COMLAB 1", building="COT", capacity=40, room_type="COMPUTER_LAB",
+    )]
+    profiles = {
+        "PROG101": CourseProfile(course_code="PROG101", comlab_requirement="REQUIRED"),
+    }
+    assignments = [Assignment(meeting_index=0, room_code="COMLAB 1")]
+
+    result = compute_comlab_shortfall([meeting], rooms, profiles, assignments)
+    assert result["demand_minutes"] == 120
+    assert result["booked_minutes"] == 120
+    assert result["unserved_demand_minutes"] == 0
+    assert result["residual_shortfall_minutes"] == 0
+
+
+def test_flexible_dropped_repetition_is_not_counted_as_unserved_demand():
+    meetings = [
+        _meeting("PROG101", "07:00", "10:00"),
+        _meeting("PROG101", "07:00", "10:00"),
+    ]
+    rooms = [Room(
+        room_code="COMLAB 1", building="COT", capacity=40, room_type="COMPUTER_LAB",
+    )]
+    profiles = {
+        "PROG101": CourseProfile(course_code="PROG101", comlab_requirement="REQUIRED"),
+    }
+    assignments = [
+        Assignment(meeting_index=0, room_code="COMLAB 1"),
+        Assignment(meeting_index=1, room_code=None, dropped_repeat=True),
+    ]
+    result = compute_comlab_shortfall(meetings, rooms, profiles, assignments)
+    assert result["demand_minutes"] == 180
+    assert result["unserved_demand_minutes"] == 0

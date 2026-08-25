@@ -1,10 +1,9 @@
 # CASS — Classroom Allocation & Scheduling System
 
-CASS currently operates as a **fixed-timetable room allocator**. It imports existing faculty
-meetings, preserves their instructor/day/time/section, allocates suitable physical rooms with
-OR-Tools CP-SAT, and exports room, instructor, and section schedules to Excel.
-
-It does not yet generate new meeting days or times. That remains a later project phase.
+CASS imports existing faculty meetings, allocates suitable physical rooms with OR-Tools CP-SAT,
+and exports room, instructor, and section schedules to Excel. Fixed-time allocation is the
+default. An opt-in flexible mode may shorten or slide a contiguous meeting inside its original
+day/time window to maximize weekly instructor/course/section coverage; it never changes the day.
 
 For a beginner-friendly walkthrough of every input file and complete Windows Git Bash commands,
 see [CASS CLI Manual](docs/CLI_MANUAL.md).
@@ -23,6 +22,18 @@ Edit the printed session's `config/selection.json`, then run:
 ```bash
 python -m prototype.session run "sessions/YYYY-MM-DD_HH-MM-SS_cot-day"
 ```
+
+For flexible weekly-coverage optimization, edit the new session's
+`config/scheduling_policy.json` and set `"flexible_time": true`. Ordinary
+active blocks remain at least 60 minutes, owner blocks at least 120 minutes,
+and boundaries use 30-minute increments. Review the generated `ADJUSTMENTS`
+worksheet before publishing. Use at least `--time-limit-seconds 120` and only
+treat `OPTIMAL / YES` output as final.
+
+While solving, the CLI displays the current optimization stage, elapsed time,
+and `time budget used`. That percentage measures the configured solver time
+limit; it is not a guessed completion percentage. CP-SAT cannot reliably predict
+how close an unfinished search is to proving the best possible schedule.
 
 ## Quick operational test
 
@@ -51,7 +62,10 @@ output/demo/
 ```
 
 Open `output/demo/CASS_DEMO_SCHEDULE.xlsx`. It contains per-room, per-instructor, and per-section
-timetables plus `CONFLICTS` and `SUMMARY` sheets. The demo intentionally includes a Friday class;
+timetables plus `INSTRUCTOR COLORS`, `CONFLICTS`, and `SUMMARY` sheets. Assigned timetable blocks
+use deterministic pastel instructor colors, with black or white text selected automatically for contrast.
+Timetable sheets are configured to print on one portrait Folio (8.5 × 13 inch) page.
+The demo intentionally includes a Friday class;
 it is converted to ONLINE and receives no physical room.
 
 Run the automated verification suite with:
@@ -199,7 +213,12 @@ The `SUMMARY` sheet reports:
 - processed, assigned, and unsatisfied meeting counts;
 - solver status, runtime, objective value, and best bound;
 - whether optimality was proven;
-- coarse weekly COMLAB demand and shortfall estimates.
+- coarse weekly COMLAB theoretical capacity plus post-allocation occupancy,
+  residual capacity, unserved demand, and residual shortfall estimates.
+
+The post-allocation figures subtract every meeting actually placed in a COMLAB,
+including an owner's ordinary class. They remain weekly aggregate estimates,
+not proof that capacity exists in the exact day/time slot where it is needed.
 
 Only treat an output as final when `Solver status: OPTIMAL`, `Optimal: YES`, and the `CONFLICTS`
 sheet contains no unresolved error. A `FEASIBLE` result is usable as a draft but means the time

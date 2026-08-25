@@ -69,18 +69,29 @@ def build_operational_inputs(
     for room in validated_rooms:
         if room.room_code in owner_overrides:
             override_owner = owner_overrides[room.room_code]
+            # model_copy(update=...) deliberately skips pydantic validation.
+            # Reconstruct the model so override values receive the same type,
+            # stripping, and empty-name checks as directly-authored rooms.
+            overridden_room = Room.model_validate({
+                **room.model_dump(),
+                "owner_instructor": override_owner,
+            })
             # A room whose owner_instructor was already set directly (e.g. on an
             # additional_rooms entry) AND is also named in room_owner_overrides
             # with a DIFFERENT instructor is an ambiguous, likely-accidental
             # config -- fail loudly rather than silently pick one (found in
             # review: the prior code clobbered the direct value with no warning).
-            if room.owner_instructor is not None and room.owner_instructor != override_owner:
+            if (
+                room.owner_instructor is not None
+                and room.owner_instructor != overridden_room.owner_instructor
+            ):
                 raise ValueError(
                     f"{room.room_code}: owner_instructor is set to {room.owner_instructor!r} "
-                    f"directly but room_owner_overrides sets it to {override_owner!r} -- "
+                    "directly but room_owner_overrides sets it to "
+                    f"{overridden_room.owner_instructor!r} -- "
                     "remove one so the intended owner is unambiguous"
                 )
-            room = room.model_copy(update={"owner_instructor": override_owner})
+            room = overridden_room
         resolved_rooms.append(room)
     validated_rooms = resolved_rooms
 
@@ -93,16 +104,47 @@ def build_operational_inputs(
     ]
 
     overrides = assumptions.get("course_profile_overrides", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("course_profile_overrides must be an object keyed by course_code")
+    canonical_course_codes = [
+        CourseProfile.model_validate({
+            "course_code": course.get("course_code") if isinstance(course, dict) else None,
+        }).course_code
+        for course in course_review
+    ]
+    if len(canonical_course_codes) != len(set(canonical_course_codes)):
+        raise ValueError("Operational course roster contains duplicate course_code values")
+    unknown_override_courses = sorted(
+        set(overrides) - set(canonical_course_codes), key=str.casefold,
+    )
+    if unknown_override_courses:
+        raise ValueError(
+            "course_profile_overrides contains unknown course_code values: "
+            f"{unknown_override_courses}"
+        )
+    allowed_override_fields = set(CourseProfile.model_fields) - {"course_code"}
+    for course_code, override in overrides.items():
+        if not isinstance(override, dict):
+            raise ValueError(
+                f"course_profile_overrides[{course_code!r}] must be an object"
+            )
+        unknown_fields = sorted(set(override) - allowed_override_fields)
+        if unknown_fields:
+            raise ValueError(
+                f"course_profile_overrides[{course_code!r}] contains unknown fields: "
+                f"{unknown_fields}"
+            )
+
     profiles = []
-    for course in course_review:
+    for course_code in canonical_course_codes:
         profile = {
-            "course_code": course["course_code"],
+            "course_code": course_code,
             "comlab_requirement": "NOT_NEEDED",
             "specialized_resource": None,
             "specialized_requirement": "NOT_NEEDED",
             "min_resources": {},
         }
-        profile.update(overrides.get(course["course_code"], {}))
+        profile.update(overrides.get(course_code, {}))
         profiles.append(profile)
 
     # Rooms were already validated above (before the duplicate/override checks);

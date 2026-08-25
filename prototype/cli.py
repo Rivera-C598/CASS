@@ -1,6 +1,10 @@
 import argparse
+import json
 import os
 import sys
+import threading
+import time
+from typing import TextIO
 
 from pydantic import ValidationError
 
@@ -14,7 +18,79 @@ from prototype.inputs.corrections import apply_raw_corrections, load_corrections
 from prototype.validators.conflicts import detect_conflicts, detect_unknown_rooms
 from prototype.solver.room_allocator import solve_room_allocation
 from prototype.solver.shortfall import compute_comlab_shortfall
+from prototype.solver.flexible_time import FlexibleTimePolicy, solve_flexible_time_allocation
 from prototype.exporters.xlsx_writer import write_schedule_workbook
+
+
+class _CliProgressReporter:
+    """Show solver activity without pretending CP-SAT has measurable completion."""
+
+    def __init__(self, time_limit_seconds: float, stream: TextIO = sys.stderr):
+        self.time_limit_seconds = time_limit_seconds
+        self.stream = stream
+        self.started = 0.0
+        self.stage_number = 1
+        self.stage_total = 1
+        self.stage_name = "room allocation"
+        self.stage_state = "starting"
+        self._last_width = 0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        try:
+            self._interactive = stream.isatty()
+        except (AttributeError, OSError):
+            self._interactive = False
+
+    def start(self, stage_name: str, stage_total: int) -> None:
+        with self._lock:
+            self.started = time.monotonic()
+            self.stage_name = stage_name
+            self.stage_total = stage_total
+        self._write_status()
+        if self._interactive:
+            self._thread = threading.Thread(target=self._heartbeat, daemon=True)
+            self._thread.start()
+
+    def update(self, stage_number: int, stage_total: int, stage_name: str, state: str) -> None:
+        with self._lock:
+            self.stage_number = stage_number
+            self.stage_total = stage_total
+            self.stage_name = stage_name
+            self.stage_state = state
+        self._write_status()
+
+    def finish(self, status: str, is_optimal: bool) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2)
+        elapsed = time.monotonic() - self.started
+        if self._interactive:
+            self.stream.write("\r" + " " * self._last_width + "\r")
+        outcome = "finished" if is_optimal else "stopped"
+        self.stream.write(f"Solve {outcome}: {status} in {elapsed:.1f}s.\n")
+        self.stream.flush()
+
+    def _heartbeat(self) -> None:
+        while not self._stop.wait(1):
+            self._write_status()
+
+    def _write_status(self) -> None:
+        with self._lock:
+            elapsed = max(0.0, time.monotonic() - self.started)
+            budget_percent = min(100, int(elapsed / self.time_limit_seconds * 100))
+            line = (
+                f"Solving [{self.stage_number}/{self.stage_total}] {self.stage_name}"
+                f" | {self.stage_state} | elapsed {elapsed:.0f}s/{self.time_limit_seconds:g}s"
+                f" | time budget used {budget_percent}%"
+            )
+            if self._interactive:
+                padding = " " * max(0, self._last_width - len(line))
+                self.stream.write(f"\r{line}{padding}")
+                self._last_width = len(line)
+            else:
+                self.stream.write(line + "\n")
+            self.stream.flush()
 
 
 def run(
@@ -27,6 +103,8 @@ def run(
     time_limit_seconds=120,
     corrections_path=None,
     validate_source_rooms=False,
+    scheduling_policy_path=None,
+    show_progress=False,
 ):
     if time_limit_seconds <= 0:
         raise ValueError("time_limit_seconds must be greater than zero")
@@ -72,11 +150,39 @@ def run(
     for raw in rejected:
         report.add("WARNING", "REJECTED_RECORD", f"Could not normalize record: {raw}")
 
-    solver_result = solve_room_allocation(
-        meetings, rooms, sections, course_profiles,
-        time_limit_seconds=time_limit_seconds,
-    )
+    policy = FlexibleTimePolicy()
+    if scheduling_policy_path:
+        with open(scheduling_policy_path, "r", encoding="utf-8") as policy_file:
+            policy = FlexibleTimePolicy.model_validate(json.load(policy_file))
+    progress = _CliProgressReporter(time_limit_seconds) if show_progress else None
+    if progress:
+        progress.start(
+            "weekly offering coverage" if policy.flexible_time else "fixed room allocation",
+            5 if policy.flexible_time else 1,
+        )
+    try:
+        if policy.flexible_time:
+            solver_result = solve_flexible_time_allocation(
+                meetings, rooms, sections, course_profiles, policy,
+                time_limit_seconds=time_limit_seconds,
+                progress_callback=progress.update if progress else None,
+            )
+        else:
+            if progress:
+                progress.update(1, 1, "fixed room allocation", "optimizing")
+            solver_result = solve_room_allocation(
+                meetings, rooms, sections, course_profiles,
+                time_limit_seconds=time_limit_seconds,
+            )
+    except Exception:
+        if progress:
+            progress.finish("ERROR", False)
+        raise
+    if progress:
+        progress.finish(solver_result.status, solver_result.is_optimal)
     assignments = solver_result.assignments
+    if solver_result.scheduled_meetings is not None:
+        meetings = solver_result.scheduled_meetings
 
     if solver_result.time_limit_reached:
         report.add(
@@ -94,28 +200,43 @@ def run(
     unsatisfied_lines = [
         f"{meetings[a.meeting_index].instructor} {meetings[a.meeting_index].course_code} "
         f"{meetings[a.meeting_index].section}: UNSATISFIED -- " + "; ".join(a.reasons)
-        for a in assignments if a.room_code is None and a.reasons
+        for a in assignments if a.room_code is None and a.reasons and not a.dropped_repeat
     ]
 
-    shortfall = compute_comlab_shortfall(meetings, rooms, course_profiles)
+    shortfall = compute_comlab_shortfall(
+        meetings, rooms, course_profiles, assignments=assignments,
+    )
     assigned_count = sum(1 for a in assignments if a.room_code)
     unsatisfied_count = sum(
         1 for a in assignments
-        if a.room_code is None and meetings[a.meeting_index].modality in {"F2F", "HYBRID"}
+        if a.room_code is None and not a.dropped_repeat
+        and meetings[a.meeting_index].modality in {"F2F", "HYBRID"}
     )
+    dropped_repeat_count = sum(a.dropped_repeat for a in assignments)
     summary_lines = [
         f"Meetings processed: {len(meetings)}",
         f"Assigned: {assigned_count}",
         f"Unsatisfied: {unsatisfied_count}",
+        f"Dropped covered repetitions: {dropped_repeat_count}",
         f"Solver status: {solver_result.status}",
         f"Optimal: {'YES' if solver_result.is_optimal else 'NO'}",
         f"Solver runtime: {solver_result.wall_time_seconds:.3f} sec",
         f"Objective value: {solver_result.objective_value if solver_result.objective_value is not None else 'N/A'}",
         f"Best objective bound: {solver_result.best_objective_bound if solver_result.best_objective_bound is not None else 'N/A'}",
         f"COMLAB demand: {shortfall['demand_minutes']} min",
-        f"COMLAB available: {shortfall['available_minutes']} min",
-        f"COMLAB shortfall: {shortfall['shortfall_minutes']} min",
+        f"COMLAB theoretical capacity: {shortfall['available_minutes']} min",
+        f"COMLAB theoretical shortfall: {shortfall['shortfall_minutes']} min",
+        f"COMLAB scheduled occupancy: {shortfall['booked_minutes']} min",
+        f"COMLAB residual capacity: {shortfall['residual_available_minutes']} min",
+        f"COMLAB unserved demand: {shortfall['unserved_demand_minutes']} min",
+        f"COMLAB residual shortfall: {shortfall['residual_shortfall_minutes']} min",
     ]
+    if solver_result.physical_offerings is not None:
+        summary_lines[3:3] = [
+            f"Physical offerings: {solver_result.physical_offerings}",
+            f"Offerings covered: {solver_result.covered_offerings}",
+            f"Offerings uncovered: {solver_result.uncovered_offerings}",
+        ]
 
     conflicts_lines = [f"[{f.severity}] {f.category}: {f.message}" for f in report.findings] + unsatisfied_lines
     pre_export_count = len(conflicts_lines)
@@ -130,7 +251,10 @@ def run(
     # exported sheet, so report.has_errors / report.findings stay complete for
     # a caller inspecting the returned report rather than re-opening the xlsx
     # (found in code review: previously these two views could silently diverge).
-    write_schedule_workbook(output_path, meetings, assignments, conflicts_lines, summary_lines)
+    write_schedule_workbook(
+        output_path, meetings, assignments, conflicts_lines, summary_lines,
+        adjustments=solver_result.adjustments,
+    )
     for line in conflicts_lines[pre_export_count:]:
         report.add("WARNING", "EXPORT_SKIPPED_ENTRY", line)
 
@@ -146,6 +270,7 @@ def main():
     parser.add_argument("--course-profiles", required=True)
     parser.add_argument("--filter", default=None)
     parser.add_argument("--corrections", default=None)
+    parser.add_argument("--scheduling-policy", default=None)
     parser.add_argument(
         "--validate-source-rooms", action="store_true",
         help="Validate original faculty-sheet rooms. Off by default because those rooms are non-authoritative.",
@@ -163,6 +288,8 @@ def main():
             time_limit_seconds=args.time_limit_seconds,
             corrections_path=args.corrections,
             validate_source_rooms=args.validate_source_rooms,
+            scheduling_policy_path=args.scheduling_policy,
+            show_progress=True,
         )
     except (ValueError, ValidationError, FileNotFoundError) as e:
         # Hand-authored input files (rooms.json/sections.json/course_profiles.json/

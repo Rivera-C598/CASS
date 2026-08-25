@@ -96,3 +96,26 @@ def test_session_rejects_selection_that_excludes_instructors_owned_room(tmp_path
         assert "COMLAB 1" in str(error)
     else:
         raise AssertionError("Owned room exclusion should fail before allocation")
+
+
+def test_session_flexible_policy_exports_coverage_and_adjustments(tmp_path):
+    session_dir = _create_session_from_demo(tmp_path)
+    policy_path = session_dir / "config" / "scheduling_policy.json"
+    policy = json.loads(policy_path.read_text(encoding="utf-8"))
+    policy["flexible_time"] = True
+    policy_path.write_text(json.dumps(policy), encoding="utf-8")
+
+    output_path = run_session(
+        session_dir,
+        time_limit_seconds=30,
+        now=datetime(2026, 8, 25, 15, 0, tzinfo=timezone.utc),
+    )
+    workbook = openpyxl.load_workbook(output_path, data_only=True)
+    summary = [cell.value for cell in workbook["SUMMARY"]["A"] if cell.value]
+    assert "ADJUSTMENTS" in workbook.sheetnames
+    assert any(str(value).startswith("Physical offerings:") for value in summary)
+    report = json.loads(
+        (session_dir / "reports" / f"{output_path.stem}.report.json").read_text(encoding="utf-8")
+    )
+    assert report["physical_offerings"] is not None
+    assert isinstance(report["adjustments"], list)

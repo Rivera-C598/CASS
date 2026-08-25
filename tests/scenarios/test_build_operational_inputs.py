@@ -148,3 +148,163 @@ def test_build_operational_inputs_rejects_conflicting_owner_instructor(tmp_path)
         assert "Instructor A" in str(error) and "Instructor B" in str(error)
     else:
         raise AssertionError("conflicting owner_instructor sources should be rejected")
+
+
+def test_build_operational_inputs_rejects_unknown_course_override(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "rooms.review.json").write_text("[]")
+    (extracted / "sections.review.json").write_text("[]")
+    (extracted / "courses.review.json").write_text(json.dumps([
+        {"course_code": "KNOWN101"},
+    ]))
+    assumptions = tmp_path / "assumptions.json"
+    assumptions.write_text(json.dumps({
+        "default_building": "UNSPECIFIED",
+        "default_room_capacity": 30,
+        "default_room_type": "CLASSROOM",
+        "default_section_headcount": 30,
+        "course_profile_overrides": {
+            "TYPO101": {"comlab_requirement": "REQUIRED"},
+        },
+    }))
+
+    try:
+        build_operational_inputs(extracted, assumptions, tmp_path / "output")
+    except ValueError as error:
+        assert "unknown course_code" in str(error)
+        assert "TYPO101" in str(error)
+    else:
+        raise AssertionError("unknown course override should be rejected")
+
+
+def test_build_operational_inputs_rejects_unknown_course_override_field(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "rooms.review.json").write_text("[]")
+    (extracted / "sections.review.json").write_text("[]")
+    (extracted / "courses.review.json").write_text(json.dumps([
+        {"course_code": "KNOWN101"},
+    ]))
+    assumptions = tmp_path / "assumptions.json"
+    assumptions.write_text(json.dumps({
+        "default_building": "UNSPECIFIED",
+        "default_room_capacity": 30,
+        "default_room_type": "CLASSROOM",
+        "default_section_headcount": 30,
+        "course_profile_overrides": {
+            "KNOWN101": {"comlab_requiremnt": "REQUIRED"},
+        },
+    }))
+
+    try:
+        build_operational_inputs(extracted, assumptions, tmp_path / "output")
+    except ValueError as error:
+        assert "unknown fields" in str(error)
+        assert "comlab_requiremnt" in str(error)
+    else:
+        raise AssertionError("unknown course override field should be rejected")
+
+
+def test_build_operational_inputs_rejects_empty_owner_override(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "rooms.review.json").write_text("[]")
+    (extracted / "sections.review.json").write_text("[]")
+    (extracted / "courses.review.json").write_text("[]")
+    assumptions = tmp_path / "assumptions.json"
+    assumptions.write_text(json.dumps({
+        "default_building": "UNSPECIFIED",
+        "default_room_capacity": 30,
+        "default_room_type": "CLASSROOM",
+        "default_section_headcount": 30,
+        "additional_rooms": [{
+            "room_code": "COMLAB 9", "building": "COT", "capacity": 30,
+            "room_type": "COMPUTER_LAB",
+        }],
+        "room_owner_overrides": {"COMLAB 9": "   "},
+    }))
+
+    try:
+        build_operational_inputs(extracted, assumptions, tmp_path / "output")
+    except ValueError as error:
+        assert "owner_instructor must not be empty" in str(error)
+    else:
+        raise AssertionError("empty owner override should fail during the build")
+
+
+def test_build_operational_inputs_rejects_non_string_owner_override(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "rooms.review.json").write_text("[]")
+    (extracted / "sections.review.json").write_text("[]")
+    (extracted / "courses.review.json").write_text("[]")
+    assumptions = tmp_path / "assumptions.json"
+    assumptions.write_text(json.dumps({
+        "default_building": "UNSPECIFIED",
+        "default_room_capacity": 30,
+        "default_room_type": "CLASSROOM",
+        "default_section_headcount": 30,
+        "additional_rooms": [{
+            "room_code": "COMLAB 9", "building": "COT", "capacity": 30,
+            "room_type": "COMPUTER_LAB",
+        }],
+        "room_owner_overrides": {"COMLAB 9": 123},
+    }))
+
+    try:
+        build_operational_inputs(extracted, assumptions, tmp_path / "output")
+    except ValueError as error:
+        assert "owner_instructor" in str(error)
+    else:
+        raise AssertionError("non-string owner override should fail during the build")
+
+
+def test_build_operational_inputs_normalizes_equivalent_owner_sources(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "rooms.review.json").write_text("[]")
+    (extracted / "sections.review.json").write_text("[]")
+    (extracted / "courses.review.json").write_text("[]")
+    assumptions = tmp_path / "assumptions.json"
+    assumptions.write_text(json.dumps({
+        "default_building": "UNSPECIFIED",
+        "default_room_capacity": 30,
+        "default_room_type": "CLASSROOM",
+        "default_section_headcount": 30,
+        "additional_rooms": [{
+            "room_code": "COMLAB 9", "building": "COT", "capacity": 30,
+            "room_type": "COMPUTER_LAB", "owner_instructor": "Instructor, One",
+        }],
+        "room_owner_overrides": {"COMLAB 9": "  Instructor, One  "},
+    }))
+
+    build_operational_inputs(extracted, assumptions, tmp_path / "output")
+    rooms = load_rooms(str(tmp_path / "output" / "rooms.json"))
+    assert rooms[0].owner_instructor == "Instructor, One"
+
+
+def test_build_operational_inputs_validates_only_review_course_code(tmp_path):
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    (extracted / "rooms.review.json").write_text("[]")
+    (extracted / "sections.review.json").write_text("[]")
+    (extracted / "courses.review.json").write_text(json.dumps([{
+        "course_code": "  KNOWN101  ",
+        # Review metadata is evidence, not an operational CourseProfile. Even a
+        # future colliding key must not be interpreted until explicitly copied
+        # into course_profile_overrides.
+        "min_resources": [],
+    }]))
+    assumptions = tmp_path / "assumptions.json"
+    assumptions.write_text(json.dumps({
+        "default_building": "UNSPECIFIED",
+        "default_room_capacity": 30,
+        "default_room_type": "CLASSROOM",
+        "default_section_headcount": 30,
+    }))
+
+    build_operational_inputs(extracted, assumptions, tmp_path / "output")
+    profiles = load_course_profiles(str(tmp_path / "output" / "course_profiles.json"))
+    assert set(profiles) == {"KNOWN101"}
+    assert profiles["KNOWN101"].min_resources == {}

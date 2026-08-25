@@ -23,6 +23,10 @@ class Assignment(BaseModel):
     meeting_index: int
     room_code: str | None = None
     reasons: list[str] = Field(default_factory=list)
+    dropped_repeat: bool = False
+    adjusted: bool = False
+    original_start_time: str | None = None
+    original_end_time: str | None = None
 
 
 class SolverResult(BaseModel):
@@ -38,6 +42,11 @@ class SolverResult(BaseModel):
     wall_time_seconds: float = 0.0
     objective_value: float | None = None
     best_objective_bound: float | None = None
+    scheduled_meetings: list[Meeting] | None = None
+    adjustments: list[dict] = Field(default_factory=list)
+    physical_offerings: int | None = None
+    covered_offerings: int | None = None
+    uncovered_offerings: int | None = None
 
     def __iter__(self):
         return iter(self.assignments)
@@ -82,15 +91,11 @@ def _has_required_need(profile: CourseProfile) -> bool:
     )
 
 
-def _owned_rooms(meeting: Meeting, rooms: list[Room]) -> list[Room]:
-    return [room for room in rooms if room.owner_instructor == meeting.instructor]
-
-
 def _candidate_rooms_for_meeting(
-    meeting: Meeting,
     section: Section,
     profile: CourseProfile,
     rooms: list[Room],
+    owned_rooms: list[Room],
 ) -> list[Room]:
     """Apply structural room rules plus the institution's owner placement rule.
 
@@ -99,10 +104,9 @@ def _candidate_rooms_for_meeting(
     rooms remain shareable whenever no owner meeting overlaps the slot.
     """
     structural_candidates = candidate_rooms(section, profile, rooms)
-    owned = _owned_rooms(meeting, rooms)
-    if not owned:
+    if not owned_rooms:
         return structural_candidates
-    owned_codes = {room.room_code for room in owned}
+    owned_codes = {room.room_code for room in owned_rooms}
     return [room for room in structural_candidates if room.room_code in owned_codes]
 
 
@@ -111,8 +115,9 @@ def explain_unsatisfied(
     section: Section,
     profile: CourseProfile,
     rooms: list[Room],
-    meetings: list[Meeting] | None = None,
-    assigned_room_by_index: dict[int, str | None] | None = None,
+    owned_rooms: list[Room],
+    meeting_bounds: tuple[int, int],
+    occupancy_by_room_day: dict[tuple[str, str], list[tuple[int, int, Meeting]]],
 ) -> list[str]:
     """Return structural and solved-occupancy reasons for an unassigned meeting."""
     if not rooms:
@@ -122,10 +127,9 @@ def explain_unsatisfied(
         # bare "unassigned, no reason given").
         return ["no rooms configured"]
     reasons = []
-    owned = _owned_rooms(meeting, rooms)
-    owned_codes = {room.room_code for room in owned}
+    owned_codes = {room.room_code for room in owned_rooms}
     for room in rooms:
-        if owned and room.room_code not in owned_codes:
+        if owned_rooms and room.room_code not in owned_codes:
             reasons.append(
                 f"{room.room_code}: not owned by {meeting.instructor}; owner instructors "
                 f"are restricted to {sorted(owned_codes)}"
@@ -140,17 +144,13 @@ def explain_unsatisfied(
             reasons.append(f"{room.room_code}: missing required resources {profile.min_resources}")
         else:
             occupant = None
-            if meetings is not None and assigned_room_by_index is not None:
-                meeting_start = to_minutes(meeting.day, meeting.start_time)
-                meeting_end = to_minutes(meeting.day, meeting.end_time)
-                for index, other in enumerate(meetings):
-                    if assigned_room_by_index.get(index) != room.room_code or other.day != meeting.day:
-                        continue
-                    other_start = to_minutes(other.day, other.start_time)
-                    other_end = to_minutes(other.day, other.end_time)
-                    if meeting_start < other_end and other_start < meeting_end:
-                        occupant = other
-                        break
+            meeting_start, meeting_end = meeting_bounds
+            for other_start, other_end, other in occupancy_by_room_day.get(
+                (room.room_code, meeting.day), []
+            ):
+                if meeting_start < other_end and other_start < meeting_end:
+                    occupant = other
+                    break
             if occupant is not None and room.owner_instructor == occupant.instructor:
                 reasons.append(
                     f"{room.room_code}: occupied by owner {room.owner_instructor} at this time"
@@ -181,7 +181,12 @@ def solve_room_allocation(
     unassigned_vars: dict[int, cp_model.IntVar] = {}
     candidates_by_meeting: dict[int, list[Room]] = {}
     profiles_by_meeting: dict[int, CourseProfile] = {}
+    meeting_bounds_by_index: dict[int, tuple[int, int]] = {}
     intervals_by_room: dict[str, list] = {room.room_code: [] for room in rooms}
+    owned_rooms_by_instructor: dict[str, list[Room]] = {}
+    for room in rooms:
+        if room.owner_instructor:
+            owned_rooms_by_instructor.setdefault(room.owner_instructor, []).append(room)
     # HYBRID still has a physical attendance component, so it consumes a room
     # and participates in NoOverlap exactly like F2F. ONLINE/ALM do not.
     physical_indices = [i for i, m in enumerate(meetings) if m.modality in {"F2F", "HYBRID"}]
@@ -191,13 +196,15 @@ def solve_room_allocation(
         section = get_section(sections, meeting.section)
         profile = get_course_profile(course_profiles, meeting.course_code)
         profiles_by_meeting[i] = profile
-        candidates = _candidate_rooms_for_meeting(meeting, section, profile, rooms)
+        owned_rooms = owned_rooms_by_instructor.get(meeting.instructor, [])
+        candidates = _candidate_rooms_for_meeting(section, profile, rooms, owned_rooms)
         candidates_by_meeting[i] = candidates
         u = model.NewBoolVar(f"unassigned_{i}")
         unassigned_vars[i] = u
         room_bools = []
         start = to_minutes(meeting.day, meeting.start_time)
         end = to_minutes(meeting.day, meeting.end_time)
+        meeting_bounds_by_index[i] = (start, end)
         for room in candidates:
             x = model.NewBoolVar(f"assign_{i}_{room.room_code}")
             assign_vars[(i, room.room_code)] = x
@@ -234,7 +241,7 @@ def solve_room_allocation(
         unassigned_weight = assignment_penalty
         if _has_required_need(profile):
             unassigned_weight += required_penalty
-        if _owned_rooms(meeting, rooms):
+        if owned_rooms_by_instructor.get(meeting.instructor):
             unassigned_weight += owner_penalty
         objective_terms.append(unassigned_vars[i] * (-unassigned_weight))
         for room in candidates_by_meeting[i]:
@@ -320,6 +327,19 @@ def solve_room_allocation(
                 break
         assigned_room_by_index[i] = assigned_room
 
+    occupancy_by_room_day: dict[
+        tuple[str, str], list[tuple[int, int, Meeting]]
+    ] = {}
+    for index in physical_indices:
+        room_code = assigned_room_by_index[index]
+        if room_code is None:
+            continue
+        start, end = meeting_bounds_by_index[index]
+        meeting = meetings[index]
+        occupancy_by_room_day.setdefault((room_code, meeting.day), []).append(
+            (start, end, meeting)
+        )
+
     assignments = []
     for i, meeting in enumerate(meetings):
         assigned_room = assigned_room_by_index[i]
@@ -336,8 +356,9 @@ def solve_room_allocation(
                 section,
                 profile,
                 rooms,
-                meetings=meetings,
-                assigned_room_by_index=assigned_room_by_index,
+                owned_rooms=owned_rooms_by_instructor.get(meeting.instructor, []),
+                meeting_bounds=meeting_bounds_by_index[i],
+                occupancy_by_room_day=occupancy_by_room_day,
             )
             if time_limited:
                 reasons = [

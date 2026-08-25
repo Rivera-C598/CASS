@@ -1,7 +1,12 @@
 import openpyxl
 from prototype.models import Meeting
 from prototype.solver.room_allocator import Assignment
-from prototype.exporters.xlsx_writer import write_schedule_workbook
+from prototype.exporters.xlsx_writer import (
+    _contrasting_font_color,
+    _instructor_color_map,
+    _relative_luminance,
+    write_schedule_workbook,
+)
 
 
 def test_writes_expected_sheets(tmp_path):
@@ -24,6 +29,7 @@ def test_writes_expected_sheets(tmp_path):
     assert "SEC - BSIT 1A" in wb.sheetnames
     assert "CONFLICTS" in wb.sheetnames
     assert "SUMMARY" in wb.sheetnames
+    assert "INSTRUCTOR COLORS" in wb.sheetnames
 
     room_sheet = wb["ROOM - COMLAB 1"]
     assert room_sheet["A1"].value == "ROOM SCHEDULE — COMLAB 1"
@@ -39,6 +45,61 @@ def test_writes_expected_sheets(tmp_path):
     assert room_sheet["H26"].fill.fgColor.rgb == "FFFFF2CC"
     assert room_sheet["B27"].fill.fgColor.rgb == "FFFFFFFF"
     assert room_sheet["A23"].fill.fgColor.rgb == "FFF4B183"
+    # Timetables print as one portrait Folio page (8.5 x 13 inches).
+    assert room_sheet.page_setup.orientation == "portrait"
+    assert room_sheet.page_setup.paperSize == 14
+    # XlsxWriter omits XML values equal to Excel's default of 1; openpyxl
+    # therefore reads them back as None while fitToPage remains enabled.
+    assert room_sheet.page_setup.fitToWidth in (None, 1)
+    assert room_sheet.page_setup.fitToHeight in (None, 1)
+    assert room_sheet.sheet_properties.pageSetUpPr.fitToPage
+    assert room_sheet.page_margins.left == 0.2
+    assert room_sheet.page_margins.right == 0.2
+
+    summary_sheet = wb["SUMMARY"]
+    assert summary_sheet.page_setup.orientation == "portrait"
+    assert summary_sheet.page_setup.paperSize == 14
+
+
+def test_instructor_colors_are_distinct_deterministic_and_contrast_aware(tmp_path):
+    meetings = [
+        Meeting(instructor="Instructor Alpha", course_code="A101", section="BSIT 1A", year_level=1,
+                day="MONDAY", start_time="07:00", end_time="08:00", modality="F2F"),
+        Meeting(instructor="Instructor Beta", course_code="B101", section="BSIT 1B", year_level=1,
+                day="MONDAY", start_time="08:00", end_time="09:00", modality="F2F"),
+    ]
+    assignments = [
+        Assignment(meeting_index=0, room_code="R1"),
+        Assignment(meeting_index=1, room_code="R1"),
+    ]
+    output_path = str(tmp_path / "colors.xlsx")
+    write_schedule_workbook(output_path, meetings, assignments, [], [])
+
+    workbook = openpyxl.load_workbook(output_path)
+    room_sheet = workbook["ROOM - R1"]
+    alpha_fill = room_sheet["B3"].fill.fgColor.rgb
+    beta_fill = room_sheet["B7"].fill.fgColor.rgb
+    assert alpha_fill != beta_fill
+    assert room_sheet["B3"].font.color.rgb in {"FF000000", "FFFFFFFF"}
+    assert room_sheet["B7"].font.color.rgb in {"FF000000", "FFFFFFFF"}
+
+    legend = workbook["INSTRUCTOR COLORS"]
+    assert legend["A1"].value == "INSTRUCTOR COLOR LEGEND"
+    assert [legend["A3"].value, legend["A4"].value] == [
+        "Instructor Alpha", "Instructor Beta",
+    ]
+    assert legend["A3"].fill.fgColor.rgb == alpha_fill
+    assert legend["A4"].fill.fgColor.rgb == beta_fill
+
+    assert _instructor_color_map(["Instructor Beta", "Instructor Alpha"]) == (
+        _instructor_color_map(["Instructor Alpha", "Instructor Beta"])
+    )
+    assert all(
+        _relative_luminance(color) >= 0.45
+        for color in _instructor_color_map(["Instructor Alpha", "Instructor Beta"]).values()
+    )
+    assert _contrasting_font_color("#111111") == "#FFFFFF"
+    assert _contrasting_font_color("#F5F5F5") == "#000000"
 
 
 def test_sheet_widens_to_six_am_only_when_it_contains_an_early_meeting(tmp_path):

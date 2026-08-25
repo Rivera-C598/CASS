@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 output/
+outputs/
 sessions/
 CASS-context-xlsx-data/
 sample-data/extracted/

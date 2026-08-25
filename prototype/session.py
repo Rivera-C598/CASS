@@ -25,6 +25,13 @@ DEFAULT_ROOMS = "sample-data/operational/rooms.json"
 DEFAULT_SECTIONS = "sample-data/operational/sections.json"
 DEFAULT_COURSE_PROFILES = "sample-data/operational/course_profiles.json"
 SELECTION_KEYS = {"instructors", "sections", "rooms"}
+DEFAULT_SCHEDULING_POLICY = {
+    "flexible_time": False,
+    "slot_minutes": 30,
+    "minimum_meeting_minutes": 60,
+    "owner_minimum_meeting_minutes": 120,
+    "minimum_weekly_meetings_per_offering": 1,
+}
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -200,6 +207,7 @@ def create_session(
     )
     _write_json(config_dir / "corrections.json", context["active_corrections"])
     _write_json(config_dir / "selection.json", {"instructors": [], "sections": [], "rooms": []})
+    _write_json(config_dir / "scheduling_policy.json", DEFAULT_SCHEDULING_POLICY)
 
     missing_sections = sorted(set(context["sections"]) - set(sections), key=str.casefold)
     missing_profiles = sorted(set(context["courses"]) - set(profiles), key=str.casefold)
@@ -228,6 +236,7 @@ def create_session(
         "created_at": _iso_now(now),
         "faculty_workbooks": [_relative(session_dir, path) for path in copied_faculty_paths],
         "selection": "config/selection.json",
+        "scheduling_policy": "config/scheduling_policy.json",
         "catalogs": {
             "rooms": "config/rooms.catalog.json",
             "sections": "config/sections.catalog.json",
@@ -294,6 +303,7 @@ def run_session(
     session_path: str | Path,
     time_limit_seconds: float = 120,
     now: datetime | None = None,
+    show_progress: bool = False,
 ) -> Path:
     session_dir = Path(session_path).resolve()
     manifest_path = session_dir / "session.json"
@@ -303,6 +313,9 @@ def run_session(
 
     selection_path = session_dir / manifest["selection"]
     selection = _load_selection(selection_path)
+    policy_path = session_dir / manifest.get("scheduling_policy", "config/scheduling_policy.json")
+    if not policy_path.exists():
+        _write_json(policy_path, DEFAULT_SCHEDULING_POLICY)
     instructors = _read_json(session_dir / manifest["extracted"]["instructors"])
     sections_in_source = _read_json(session_dir / manifest["extracted"]["sections"])
     room_catalog_path = session_dir / manifest["catalogs"]["rooms"]
@@ -365,12 +378,14 @@ def run_session(
     resolved_filter_path = reports_dir / f"{output_path.stem}.filter.json"
     resolved_rooms_path = reports_dir / f"{output_path.stem}.rooms.json"
     selection_snapshot_path = reports_dir / f"{output_path.stem}.selection.json"
+    policy_snapshot_path = reports_dir / f"{output_path.stem}.policy.json"
     _write_json(resolved_filter_path, {
         "instructors": selection["instructors"],
         "sections": selection["sections"],
     })
     _write_json(resolved_rooms_path, [room.model_dump() for room in selected_rooms])
     _write_json(selection_snapshot_path, selection)
+    _write_json(policy_snapshot_path, _read_json(policy_path))
 
     faculty_paths = [str(session_dir / path) for path in manifest["faculty_workbooks"]]
     meetings, report, solver_result = run_allocator(
@@ -383,6 +398,8 @@ def run_session(
         output_path=str(output_path),
         time_limit_seconds=time_limit_seconds,
         validate_source_rooms=False,
+        scheduling_policy_path=str(policy_snapshot_path),
+        show_progress=show_progress,
     )
 
     physical_indices = {
@@ -393,17 +410,24 @@ def run_session(
         assignment.meeting_index in physical_indices and assignment.room_code is not None
         for assignment in solver_result.assignments
     )
-    unsatisfied = len(physical_indices) - assigned
+    dropped_repeats = sum(assignment.dropped_repeat for assignment in solver_result.assignments)
+    unsatisfied = len(physical_indices) - assigned - dropped_repeats
     run_report = {
         "run_id": output_path.stem,
         "created_at": _iso_now(now),
         "output": _relative(session_dir, output_path),
         "selection_snapshot": _relative(session_dir, selection_snapshot_path),
+        "scheduling_policy_snapshot": _relative(session_dir, policy_snapshot_path),
         "resolved_room_snapshot": _relative(session_dir, resolved_rooms_path),
         "meetings_processed": len(meetings),
         "physical_meetings": len(physical_indices),
         "assigned": assigned,
         "unsatisfied": unsatisfied,
+        "dropped_covered_repetitions": dropped_repeats,
+        "physical_offerings": solver_result.physical_offerings,
+        "covered_offerings": solver_result.covered_offerings,
+        "uncovered_offerings": solver_result.uncovered_offerings,
+        "adjustments": solver_result.adjustments,
         "solver_status": solver_result.status,
         "optimal": solver_result.is_optimal,
         "solver_runtime_seconds": solver_result.wall_time_seconds,
@@ -451,9 +475,14 @@ def main() -> None:
             )
             print(f"Created CASS session: {session_dir}")
             print(f"Edit selections: {session_dir / 'config' / 'selection.json'}")
+            print(f"Scheduling policy: {session_dir / 'config' / 'scheduling_policy.json'}")
             print(f"Instructor list: {session_dir / 'extracted' / 'instructors.list.json'}")
         else:
-            output_path = run_session(args.session, time_limit_seconds=args.time_limit_seconds)
+            output_path = run_session(
+                args.session,
+                time_limit_seconds=args.time_limit_seconds,
+                show_progress=True,
+            )
             print(f"Wrote session schedule: {output_path}")
     except (ValueError, ValidationError, FileNotFoundError, json.JSONDecodeError) as error:
         print(f"Error: {error}", file=sys.stderr)

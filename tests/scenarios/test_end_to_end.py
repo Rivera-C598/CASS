@@ -77,6 +77,9 @@ def test_end_to_end_pipeline(tmp_path):
     summary_values = [cell.value for cell in wb["SUMMARY"]["A"] if cell.value]
     assert "Solver status: OPTIMAL" in summary_values
     assert "Optimal: YES" in summary_values
+    assert "COMLAB theoretical capacity: 4320 min" in summary_values
+    assert "COMLAB scheduled occupancy: 180 min" in summary_values
+    assert "COMLAB unserved demand: 0 min" in summary_values
 
     # the Friday meeting must not appear on any ROOM sheet (forced ONLINE)
     friday_assignment = next(a for a in assignments if a.meeting_index == 2)

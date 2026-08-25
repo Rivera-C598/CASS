@@ -88,11 +88,43 @@ Inside it, review:
 
 ```text
 config/selection.json
+config/scheduling_policy.json
 extracted/instructors.list.json
 extracted/sections.list.json
 extracted/courses.list.json
 reports/extraction_report.json
 ```
+
+Fixed-time mode is the default. To enable flexible weekly-coverage scheduling,
+edit `config/scheduling_policy.json`:
+
+```json
+{
+  "flexible_time": true,
+  "slot_minutes": 30,
+  "minimum_meeting_minutes": 60,
+  "owner_minimum_meeting_minutes": 120,
+  "minimum_weekly_meetings_per_offering": 1
+}
+```
+
+Flexible mode keeps the original day and outer time window, but may trim or
+slide a contiguous block within that window. Extra repetitions may be dropped
+after the exact instructor/course/section has weekly coverage. Review the
+generated `ADJUSTMENTS` worksheet before publishing.
+
+During a run, CASS prints a live solver indicator such as:
+
+```text
+Solving [2/5] owner offering coverage | optimizing | elapsed 37s/300s | time budget used 12%
+```
+
+The stage counter shows which priority is being optimized. `time budget used`
+is the percentage of `--time-limit-seconds` already consumed, not an estimated
+completion percentage. Constraint solvers cannot reliably predict when they
+will finish proving optimality. If the final status is `FEASIBLE`, CASS found a
+valid schedule but ran out of time before completing all proofs; `OPTIMAL` is
+the publish-ready result.
 
 The default selection means everyone, every section, and every catalog room:
 
@@ -427,17 +459,35 @@ Keep one-off files such as `rooms.selected.json` separately named.
 Start with these worksheets:
 
 - `SUMMARY`: total meetings, assigned rooms, unsatisfied meetings, solver
-  status, runtime, and COMLAB figures.
+  status, runtime, COMLAB theoretical capacity, scheduled occupancy, residual
+  capacity, unserved demand, and residual shortfall.
 - `CONFLICTS`: source-data collisions, rejected records, solver warnings, and
   explanations for unassigned meetings.
 - `ROOM - ...`: schedule for each assigned room.
 - `INSTR - ...`: schedule for each instructor.
 - `SEC - ...`: schedule for each section.
+- `INSTRUCTOR COLORS`: instructor color legend with the exact fill and
+  automatically selected black/white text hex values.
+
+The same instructor uses the same soft pastel color across room, instructor, section, and
+adjustments views in one export. CASS measures each generated fill's relative
+luminance and chooses whichever of black or white provides stronger text
+contrast. Instructor names remain printed inside blocks, so color is an aid
+rather than the only identifier.
+
+Room, instructor, and section timetables use portrait Folio paper (8.5 × 13
+inches) and fit the complete weekly grid to one printed page. Supporting sheets
+also use portrait Folio and fit to one page wide; long conflict, adjustment, or
+legend lists may continue onto additional pages vertically.
 
 `OPTIMAL / YES` means the solver proved the complete objective optimal.
 `FEASIBLE / NO` means it produced a usable draft but reached its time limit
 before proving the complete objective. Increase `--time-limit-seconds` if
 needed.
+
+COMLAB residual figures use the returned allocation, so time occupied by an
+owner or by an ordinary class is subtracted. They are still coarse weekly
+totals; they do not replace the allocator's exact day/time conflict checks.
 
 ## 8. Useful commands and troubleshooting
 
