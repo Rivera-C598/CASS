@@ -1842,10 +1842,14 @@ def _resource_bonus(profile: CourseProfile, room: Room) -> int:
     return bonus
 
 
-def _first_year_bonus(section: Section, profile: CourseProfile, room: Room) -> int:
+def _first_year_bonus(meeting: Meeting, profile: CourseProfile, room: Room) -> int:
+    # year_level lives on Meeting, not Section (Section only has section_code
+    # and headcount, prototype/models.py) -- caught by TDD during Task 14's
+    # implementation, since the original pseudocode here read section.year_level
+    # and would have raised AttributeError on every F2F meeting.
     is_comlab = room.room_type == "COMPUTER_LAB"
     wants_comlab = profile.comlab_requirement in ("STRONGLY_PREFERRED", "PREFERRED")
-    if section.year_level == 1 and is_comlab and wants_comlab:
+    if meeting.year_level == 1 and is_comlab and wants_comlab:
         return FIRST_YEAR_PRIORITY_BONUS
     return 0
 
@@ -1912,7 +1916,7 @@ def solve_room_allocation(
         objective_terms.append(unassigned_vars[i] * (-UNASSIGNED_PENALTY))
         for room in candidate_rooms(section, profile, rooms):
             x = assign_vars[(i, room.room_code)]
-            weight = _resource_bonus(profile, room) + _first_year_bonus(section, profile, room)
+            weight = _resource_bonus(profile, room) + _first_year_bonus(meeting, profile, room)
             weight -= (room.capacity - section.headcount)
             objective_terms.append(x * weight)
 
