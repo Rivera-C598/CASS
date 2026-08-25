@@ -7,13 +7,13 @@ from prototype.solver.candidates import candidate_rooms, meets_min_resources
 from prototype.inputs.sections import get_section
 from prototype.inputs.course_profiles import get_course_profile
 
-# Escape-valve design: every F2F meeting gets an "unassigned" boolean alongside
-# its room-choice booleans, with a huge negative weight on being unassigned.
-# This keeps the model always feasible (room conflicts never make the whole
-# solve fail) while still making the solver work as hard as possible to avoid
-# leaving a meeting unassigned -- exactly the "report UNSATISFIED, never crash"
-# behavior design doc §7 and §10 require.
-UNASSIGNED_PENALTY = 1_000_000
+# Escape-valve design: every physical meeting gets an "unassigned" boolean
+# alongside its room-choice booleans. Dynamic, dominance-safe penalties below
+# keep the model feasible while enforcing the institutional priority order:
+# owner meetings first, then total assigned, then REQUIRED needs, then ordinary
+# room preferences. Fixed bonuses cannot enforce that order in a global
+# objective because many lower-priority meetings can otherwise outscore one
+# owner meeting.
 STRONGLY_PREFERRED_BONUS = 50
 PREFERRED_BONUS = 5
 FIRST_YEAR_PRIORITY_BONUS = 20
@@ -74,11 +74,47 @@ def _first_year_bonus(meeting: Meeting, profile: CourseProfile, room: Room) -> i
     return 0
 
 
-def explain_unsatisfied(section: Section, profile: CourseProfile, rooms: list[Room]) -> list[str]:
-    """Per-room reasons for the CONFLICTS sheet (design doc §7/§9, parent doc §40
-    style). A candidate room that's simply not chosen is reported as lost to a
-    higher-priority assignment -- the only other reasons a room can be excluded
-    are structural (capacity, required type, required resource)."""
+def _has_required_need(profile: CourseProfile) -> bool:
+    return (
+        profile.comlab_requirement == "REQUIRED"
+        or profile.specialized_requirement == "REQUIRED"
+        or bool(profile.min_resources)
+    )
+
+
+def _owned_rooms(meeting: Meeting, rooms: list[Room]) -> list[Room]:
+    return [room for room in rooms if room.owner_instructor == meeting.instructor]
+
+
+def _candidate_rooms_for_meeting(
+    meeting: Meeting,
+    section: Section,
+    profile: CourseProfile,
+    rooms: list[Room],
+) -> list[Room]:
+    """Apply structural room rules plus the institution's owner placement rule.
+
+    An instructor with one or more owned rooms may only be placed in those
+    rooms. Non-owners still see owned rooms as ordinary candidates, so those
+    rooms remain shareable whenever no owner meeting overlaps the slot.
+    """
+    structural_candidates = candidate_rooms(section, profile, rooms)
+    owned = _owned_rooms(meeting, rooms)
+    if not owned:
+        return structural_candidates
+    owned_codes = {room.room_code for room in owned}
+    return [room for room in structural_candidates if room.room_code in owned_codes]
+
+
+def explain_unsatisfied(
+    meeting: Meeting,
+    section: Section,
+    profile: CourseProfile,
+    rooms: list[Room],
+    meetings: list[Meeting] | None = None,
+    assigned_room_by_index: dict[int, str | None] | None = None,
+) -> list[str]:
+    """Return structural and solved-occupancy reasons for an unassigned meeting."""
     if not rooms:
         # An empty/misloaded room roster is a real, diagnosable condition -- report
         # it explicitly rather than returning [] (design's "never a silent failure"
@@ -86,8 +122,15 @@ def explain_unsatisfied(section: Section, profile: CourseProfile, rooms: list[Ro
         # bare "unassigned, no reason given").
         return ["no rooms configured"]
     reasons = []
+    owned = _owned_rooms(meeting, rooms)
+    owned_codes = {room.room_code for room in owned}
     for room in rooms:
-        if room.capacity < section.headcount:
+        if owned and room.room_code not in owned_codes:
+            reasons.append(
+                f"{room.room_code}: not owned by {meeting.instructor}; owner instructors "
+                f"are restricted to {sorted(owned_codes)}"
+            )
+        elif room.capacity < section.headcount:
             reasons.append(f"{room.room_code}: capacity {room.capacity} < required {section.headcount}")
         elif profile.comlab_requirement == "REQUIRED" and room.room_type != "COMPUTER_LAB":
             reasons.append(f"{room.room_code}: not a COMPUTER_LAB (required)")
@@ -96,7 +139,33 @@ def explain_unsatisfied(section: Section, profile: CourseProfile, rooms: list[Ro
         elif not meets_min_resources(room, profile.min_resources):
             reasons.append(f"{room.room_code}: missing required resources {profile.min_resources}")
         else:
-            reasons.append(f"{room.room_code}: occupied by a higher-priority assignment at this time")
+            occupant = None
+            if meetings is not None and assigned_room_by_index is not None:
+                meeting_start = to_minutes(meeting.day, meeting.start_time)
+                meeting_end = to_minutes(meeting.day, meeting.end_time)
+                for index, other in enumerate(meetings):
+                    if assigned_room_by_index.get(index) != room.room_code or other.day != meeting.day:
+                        continue
+                    other_start = to_minutes(other.day, other.start_time)
+                    other_end = to_minutes(other.day, other.end_time)
+                    if meeting_start < other_end and other_start < meeting_end:
+                        occupant = other
+                        break
+            if occupant is not None and room.owner_instructor == occupant.instructor:
+                reasons.append(
+                    f"{room.room_code}: occupied by owner {room.owner_instructor} at this time"
+                )
+            elif occupant is not None:
+                reasons.append(
+                    f"{room.room_code}: occupied by {occupant.instructor} at this time"
+                )
+            elif room.owner_instructor and room.owner_instructor != meeting.instructor:
+                reasons.append(
+                    f"{room.room_code}: owned by {room.owner_instructor}; no conflicting "
+                    "occupant was found in this solution"
+                )
+            else:
+                reasons.append(f"{room.room_code}: no conflicting occupant was found in this solution")
     return reasons
 
 
@@ -110,6 +179,8 @@ def solve_room_allocation(
     model = cp_model.CpModel()
     assign_vars: dict[tuple[int, str], cp_model.IntVar] = {}
     unassigned_vars: dict[int, cp_model.IntVar] = {}
+    candidates_by_meeting: dict[int, list[Room]] = {}
+    profiles_by_meeting: dict[int, CourseProfile] = {}
     intervals_by_room: dict[str, list] = {room.room_code: [] for room in rooms}
     # HYBRID still has a physical attendance component, so it consumes a room
     # and participates in NoOverlap exactly like F2F. ONLINE/ALM do not.
@@ -119,7 +190,9 @@ def solve_room_allocation(
         meeting = meetings[i]
         section = get_section(sections, meeting.section)
         profile = get_course_profile(course_profiles, meeting.course_code)
-        candidates = candidate_rooms(section, profile, rooms)
+        profiles_by_meeting[i] = profile
+        candidates = _candidate_rooms_for_meeting(meeting, section, profile, rooms)
+        candidates_by_meeting[i] = candidates
         u = model.NewBoolVar(f"unassigned_{i}")
         unassigned_vars[i] = u
         room_bools = []
@@ -137,13 +210,34 @@ def solve_room_allocation(
         if intervals:
             model.AddNoOverlap(intervals)
 
+    # Each penalty dominates the maximum combined movement of every tier below
+    # it. This makes the global objective truly hierarchical: many ordinary
+    # preferences cannot add up and displace one owner meeting.
+    physical_count = max(1, len(physical_indices))
+    max_preference_swing = physical_count * (
+        STRONGLY_PREFERRED_BONUS + FIRST_YEAR_PRIORITY_BONUS + PREFERRED_BONUS - 1
+    )
+    required_penalty = max_preference_swing + 1
+    assignment_penalty = physical_count * required_penalty + max_preference_swing + 1
+    owner_penalty = (
+        physical_count * assignment_penalty
+        + physical_count * required_penalty
+        + max_preference_swing
+        + 1
+    )
+
     objective_terms = []
     for i in physical_indices:
         meeting = meetings[i]
         section = get_section(sections, meeting.section)
-        profile = get_course_profile(course_profiles, meeting.course_code)
-        objective_terms.append(unassigned_vars[i] * (-UNASSIGNED_PENALTY))
-        for room in candidate_rooms(section, profile, rooms):
+        profile = profiles_by_meeting[i]
+        unassigned_weight = assignment_penalty
+        if _has_required_need(profile):
+            unassigned_weight += required_penalty
+        if _owned_rooms(meeting, rooms):
+            unassigned_weight += owner_penalty
+        objective_terms.append(unassigned_vars[i] * (-unassigned_weight))
+        for room in candidates_by_meeting[i]:
             x = assign_vars[(i, room.room_code)]
             weight = _resource_bonus(profile, room) + _first_year_bonus(meeting, profile, room)
             # Capacity-tightness is the lowest-priority tier (design doc §7, S007) --
@@ -213,23 +307,38 @@ def solve_room_allocation(
     # confidently-explained room shortage.
     time_limited = status == cp_model.FEASIBLE
 
-    assignments = []
+    assigned_room_by_index: dict[int, str | None] = {}
     for i, meeting in enumerate(meetings):
         if i not in physical_indices:
-            assignments.append(Assignment(meeting_index=i, room_code=meeting.room, reasons=[]))
+            assigned_room_by_index[i] = meeting.room
             continue
-        section = get_section(sections, meeting.section)
-        profile = get_course_profile(course_profiles, meeting.course_code)
         assigned_room = None
-        for room in candidate_rooms(section, profile, rooms):
+        for room in candidates_by_meeting[i]:
             var = assign_vars.get((i, room.room_code))
             if var is not None and solver.Value(var) == 1:
                 assigned_room = room.room_code
                 break
+        assigned_room_by_index[i] = assigned_room
+
+    assignments = []
+    for i, meeting in enumerate(meetings):
+        assigned_room = assigned_room_by_index[i]
+        if i not in physical_indices:
+            assignments.append(Assignment(meeting_index=i, room_code=assigned_room, reasons=[]))
+            continue
         if assigned_room is not None:
             assignments.append(Assignment(meeting_index=i, room_code=assigned_room, reasons=[]))
         else:
-            reasons = explain_unsatisfied(section, profile, rooms)
+            section = get_section(sections, meeting.section)
+            profile = profiles_by_meeting[i]
+            reasons = explain_unsatisfied(
+                meeting,
+                section,
+                profile,
+                rooms,
+                meetings=meetings,
+                assigned_room_by_index=assigned_room_by_index,
+            )
             if time_limited:
                 reasons = [
                     "NOTE: solver hit its time limit before proving optimality -- "

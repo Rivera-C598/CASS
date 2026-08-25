@@ -1,48 +1,42 @@
 # Room Ownership Design
 
-> **Status:** Approved (brainstorming phase)
+> **Status:** Implemented
 > **Date:** 2026-08-25
-> **Scope:** Add faculty-owned-room preference to the existing CP-SAT room allocator.
-> **Parent specs:** `2026-08-25-cass-mvp-design.md` (this MVP's original design);
-> `../../cass-plan.txt` §15 (priority hierarchy), §64 (rule classification principle)
+> **Scope:** Add institutionally enforced instructor-owned rooms to the CP-SAT allocator.
+> **Parent specs:** `2026-08-25-cass-mvp-design.md`; `../../cass-plan.txt`
 
 ## 1. Purpose
 
-Real university practice: many rooms are informally "owned" by a specific faculty member — most
-of that instructor's own schedule sits in that room, but the room is not exclusively reserved. It
-can still be assigned to other instructors who need it when the owner isn't using it that slot.
+Some university rooms are assigned to a faculty member for the term. When that instructor has a
+physical meeting, the instructor stays in a room they own and cannot be moved to an ordinary room.
+The owned room is not permanently exclusive: another instructor may use it whenever no owner
+meeting overlaps that time.
 
-This is a real, currently-active institutional practice, not a hypothetical — same category as
-the Friday-online policy already encoded in this project (`cass-plan.txt` §64: classify every
-real behavior as HARD CONSTRAINT / SOFT PREFERENCE / TEMPORARY POLICY / etc. before
-implementation). Room ownership classifies as a **SOFT PREFERENCE**, not a hard constraint and
-not a policy toggle — unlike the Friday guard (a hard modality override with no exceptions), the
-room stays fully assignable to non-owners; ownership only biases the solver's choice.
+This rule is stronger than a soft preference. It has two parts:
 
-**Goal, stated plainly by the project owner:** the owner should keep their room. A rival
-instructor's meeting — even one with a strong resource preference (STRONGLY_PREFERRED comlab,
-first-year priority) — must not bump the owner out of their own room. Only a genuinely REQUIRED
-resource need (which already hard-restricts the candidate room set today) can take the room from
-its owner.
+1. **Hard placement restriction:** an owner instructor's F2F/HYBRID meeting may only use rooms
+   whose `owner_instructor` exactly matches that instructor.
+2. **Owner-first conflict priority:** assigning owner meetings outranks assigning any number of
+   competing non-owner meetings, including meetings with REQUIRED resources.
+
+The unassigned escape valve remains. Bad or impossible data must produce an explicit UNSATISFIED
+result rather than make the whole CP-SAT model infeasible.
 
 ## 2. Explicit Non-Goals
 
-- Not a hard reservation/lock. The room stays usable by anyone when the owner doesn't need it.
-- Not modeled as a general Policy Engine feature (no toggle, no date-range, no reversibility) —
-  same reasoning as the Friday guard: this is a real, active practice, encoded simply now, not an
-  early build-out of Phase 5's full policy engine.
-- Not inferred from historical room-utilization occupancy data. Heavy occupancy is not proof of
-  ownership, and the room-utilization importer's own real-data comparison is already deferred
-  (README §"Current boundary") for exactly this kind of reliability reason. Ownership is
-  hand-authored and human-approved, same as every other operational fact this project refuses to
-  guess (design doc §6, README "Do not use invented values for a production run").
-- Multiple owners per room, or ownership strength that varies by time/day/context — out of scope
-  for this slice. One room has at most one owner.
+- A permanently closed room. Non-owners can use the room while the owner is absent.
+- Inferring ownership from historical utilization or old room labels.
+- Multiple owners for one room.
+- Time-varying, day-varying, or strength-based ownership.
+- Moving an owner to a fallback classroom when the owned room is unsuitable or busy.
+- A general policy-engine implementation.
+
+An instructor may own more than one room. In that case, their physical meetings may use any of
+their owned rooms, but no non-owned room.
 
 ## 3. Data Model
 
-One new optional field on the existing `Room` model (`prototype/models.py`), following the
-project's existing validator conventions:
+`Room` gains one optional field:
 
 ```python
 class Room(BaseModel):
@@ -51,119 +45,115 @@ class Room(BaseModel):
     capacity: int = Field(gt=0)
     room_type: RoomType
     resources: dict[str, int | bool] = Field(default_factory=dict)
-    owner_instructor: str | None = None   # NEW
-
-    # existing validators unchanged; add:
-    @field_validator("owner_instructor")
-    @classmethod
-    def _strip_owner_or_none(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        if not value:
-            raise ValueError("owner_instructor must not be an empty string -- omit the field or use null")
-        return value
+    owner_instructor: str | None = None
 ```
 
-`owner_instructor` must match `Meeting.instructor`'s exact string (the same instructor-name
-convention already used everywhere else in this project — e.g. `filter.json`'s `"instructors"`
-list). No new file, no new loader, no new CLI flag: `rooms.json` simply gains one optional key per
-room, editable the same way capacity or room_type already are. Not permanent by design — an
-operator updates it whenever ownership changes term to term.
+`owner_instructor` is stripped, rejects an empty string, and must use the exact canonical
+`Meeting.instructor` spelling after approved source corrections. A configured owner absent from
+the imported pre-filter instructor roster produces a warning because a partial day/night input
+may legitimately omit that instructor; it is not a fatal error.
 
-## 4. Solver Change
+Example:
 
-New bonus function in `prototype/solver/room_allocator.py`, same family as the existing
-`_resource_bonus`/`_first_year_bonus`:
-
-```python
-OWNERSHIP_BONUS = 100
-# Deliberately larger than STRONGLY_PREFERRED_BONUS(50) + FIRST_YEAR_PRIORITY_BONUS(20) = 70
-# combined, so the owner keeps their room against ANY non-owner rival's resource/first-year
-# preference, no matter how it stacks. Still vastly smaller than UNASSIGNED_PENALTY(1,000,000),
-# so a genuinely REQUIRED resource need still overrides ownership -- exactly the same domination
-# logic already proven by the existing "required overrides first-year" solver test (Task 14).
-
-
-def _ownership_bonus(meeting: Meeting, room: Room) -> int:
-    if room.owner_instructor == meeting.instructor:
-        return OWNERSHIP_BONUS
-    return 0
+```json
+{
+  "room_code": "COMLAB 201",
+  "building": "COT",
+  "capacity": 30,
+  "room_type": "COMPUTER_LAB",
+  "resources": {"computers": 30},
+  "owner_instructor": "Instructor, One"
+}
 ```
 
-Added into the existing per-candidate objective weight sum alongside `_resource_bonus` and
-`_first_year_bonus`, in both the objective-construction loop and nowhere else (the
-assignment-extraction loop doesn't need it — it only reads back which boolean the solver set to
-1).
+Use `null` or omit the field for an unowned room.
 
-**Behavior this gives for free, no new hard constraints:**
-- `candidate_rooms()` is untouched — ownership never filters candidates, only weights them. A
-  room stays assignable to a non-owner whenever the owner has no competing need that slot.
-- REQUIRED-resource override continues to work exactly as it does today: a REQUIRED-needing
-  meeting's candidate set is hard-restricted to the matching room type by `candidate_rooms()`
-  regardless of ownership; if the owned room is that required type and both meetings compete, the
-  escape-valve's `UNASSIGNED_PENALTY` asymmetry decides it in favor of whichever meeting has no
-  other valid room — the same mechanism, unmodified, that already makes required-specialized
-  resources outrank first-year preference (verified by construction, §6 below).
-- First-year-COMLAB priority (S001, existing `_first_year_bonus`) is untouched and still
-  independently decides ties **among non-owner contenders** for a non-owned room, or among
-  non-owner contenders for an owned room on a slot the owner isn't using.
+## 4. Operational Input Plumbing
 
-## 5. Explainability
+Hand-authored `rooms.json` files may set `owner_instructor` directly. The generated operational
+catalog uses an approved mapping in `operational_assumptions.approved.json`:
 
-`explain_unsatisfied` (same file) gains one more specific reason: when a losing candidate room
-has an `owner_instructor` different from the instructor being explained, say so explicitly instead
-of the generic catch-all:
-
-```python
-# inside the existing per-room reason loop, before the generic "occupied by a higher-priority
-# assignment" fallback:
-elif room.owner_instructor and room.owner_instructor != instructor_being_explained:
-    reasons.append(f"{room.room_code}: owned by {room.owner_instructor}, occupied by a higher-priority assignment")
+```json
+{
+  "room_owner_overrides": {
+    "COMLAB 201": "Instructor, One"
+  }
+}
 ```
 
-Matches the project's existing explainability standard (design doc §7, cass-plan.txt §40) — an
-operator seeing "COMLAB 3: owned by Rivera, occupied by a higher-priority assignment" understands
-*why* immediately, rather than a bare generic reason.
+`build_operational_inputs.py` applies the mapping after combining extracted and additional rooms,
+rejects override keys that do not match a room code, validates every generated `Room`, and records
+the owned-room count in its manifest. This prevents ownership from disappearing whenever the
+operational catalog is regenerated.
 
-## 6. Testing Plan
+Session creation snapshots the ownership field through `Room.model_dump()`. A session run with a
+restricted room selection must include at least one owned room for every selected instructor who
+has a physical meeting. Excluding all of an instructor's owned rooms is an operator error.
 
-New tests in `tests/solver/test_room_allocator.py`, following the existing scenario-test style:
+## 5. Candidate Rules
 
-- **Owner beats a STRONGLY_PREFERRED + first-year rival for their own room.** Two meetings
-  contend for one owned COMLAB at the same time: the owner's meeting (no special resource claim)
-  vs. a first-year section's STRONGLY_PREFERRED-comlab meeting (which would win against a *plain*
-  non-owner rival per the existing `test_first_year_priority_wins_comlab` test). Expect: owner
-  keeps the room; the first-year meeting is assigned elsewhere (not left unassigned, since a
-  second general-purpose room exists in the fixture) or reported unsatisfied with an ownership-
-  aware reason if no fallback room exists in the fixture.
-- **REQUIRED resource still overrides ownership.** A different instructor's meeting requires a
-  SPECIALIZED_LAB that only exists as the owner's room; the owner's own (non-required) meeting
-  also contends for that slot. Expect: the REQUIRED meeting gets the room (mirrors
-  `test_required_specialized_resource_overrides_first_year`'s structure, substituting an owner
-  contender for a first-year contender).
-- **Room stays shareable when the owner doesn't need it.** Owner has no meeting in that slot; a
-  non-owner meeting is assigned the room normally, no penalty, no special-case reason.
-- **`explain_unsatisfied` names the owner** when a losing room is owned by someone else and the
-  meeting being explained isn't the owner.
-- **`Room.owner_instructor` validator**: `None` (default, no owner) is valid; whitespace-only
-  string raises; a real name strips surrounding whitespace, same pattern as `room_code`.
+The existing structural candidate checks still apply first: capacity, REQUIRED room type, and
+minimum resources. Then:
 
-## 7. Documentation Updates
+- If the meeting's instructor owns no room in the active room catalog, all structural candidates
+  remain available, including rooms owned by other instructors.
+- If the instructor owns one or more active rooms, only structurally valid rooms owned by that
+  instructor remain candidates.
+- If none of the instructor's owned rooms satisfy structural requirements, the meeting is
+  UNSATISFIED. It is not moved elsewhere.
 
-- `README.md`'s `rooms.json` example and field list gain `owner_instructor` (optional, default
-  null, must match an instructor name used in the imported meetings).
-- `sample-data/templates/` room template gains the field with a comment explaining it's optional
-  and how strong the preference is.
-- `docs/CLI_MANUAL.md` gets a short note under the rooms.json section.
+`NoOverlap` makes an owned room unavailable to visitors during an assigned owner meeting and
+automatically makes it shareable at every other time.
 
-## 8. Open Item Carried Forward
+## 6. Objective Priority
 
-This project's real-data pipeline has grown since this MVP's original design (`extract_review_data.py`,
-`build_operational_inputs.py`, `corrections.approved.json`, `operational_assumptions.approved.json`,
-session-based workflow in `prototype/session.py`) — none of which were read in detail during this
-design pass. Before implementation, verify whether `build_operational_inputs.py` needs to know how
-to plumb an approved `owner_instructor` value through from `operational_assumptions.approved.json`
-into the generated `rooms.json`, or whether operators are expected to hand-edit `rooms.json`
-directly (as this design assumes). This is an implementation-time verification, not a design
-decision — the data model and solver behavior above are unaffected either way.
+The global objective uses dominance-safe, dataset-sized coefficients. A fixed bonus such as 100
+is insufficient because several lower-priority meetings can add their bonuses together and move
+one owner.
+
+The priority order is:
+
+1. Maximize assigned owner meetings.
+2. Maximize total assigned physical meetings.
+3. Among equally complete schedules, maximize assigned meetings with REQUIRED room/resource needs.
+4. Apply STRONGLY_PREFERRED, first-year, and PREFERRED bonuses.
+5. Apply capacity tightness as the final tie-breaker.
+
+Every coefficient is greater than the maximum possible combined score movement of all tiers below
+it. Therefore two, twenty, or hundreds of non-owner meetings cannot collectively displace one
+otherwise-assignable owner meeting.
+
+A FEASIBLE time-limited result has not proven the hierarchy optimal. Existing solver/report
+caveats remain mandatory for such output.
+
+## 7. Explainability
+
+Unsatisfied explanations use the solved assignment map rather than assuming ownership caused every
+loss involving an owned room:
+
+- If the actual occupant is the owner: `ROOM: occupied by owner NAME at this time`.
+- If another visitor occupies it: `ROOM: occupied by NAME at this time`.
+- For an owner considering a non-owned room: state that owner instructors are restricted to their
+  owned room codes.
+- Capacity, room-type, and minimum-resource failures retain their existing specific reasons.
+- If no conflicting occupant exists in the returned solution, say that explicitly rather than
+  claiming the room was occupied.
+
+## 8. Required Tests
+
+- Owner names default to null, strip surrounding whitespace, and reject whitespace-only values.
+- An owner is assigned only an owned room even when a non-owned room scores better.
+- One owner meeting beats multiple consecutive rival meetings competing for the same room.
+- An owner beats a REQUIRED-resource rival when no fallback exists.
+- A visitor can use an owned room when no owner meeting overlaps.
+- The ownership-aware reason names the actual owner occupant.
+- Operational owner overrides are preserved; unknown room-code overrides fail.
+- A session room selection cannot exclude every owned room of a selected physical instructor.
+- Existing non-ownership allocation tests continue to pass unchanged.
+
+## 9. Documentation
+
+`README.md`, `docs/CLI_MANUAL.md`, and `sample-data/templates/rooms.example.json` document the
+optional field, exact-name rule, owner placement restriction, sharing behavior, and operational
+override mapping. JSON templates use `null`; explanatory comments remain in Markdown because JSON
+does not support comments.

@@ -63,6 +63,7 @@ class Room(BaseModel):
     capacity: int = Field(gt=0)
     room_type: RoomType
     resources: dict[str, int | bool] = Field(default_factory=dict)
+    owner_instructor: str | None = None
 
     @field_validator("room_code", "building")
     @classmethod
@@ -70,6 +71,18 @@ class Room(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("must not be empty")
+        return value
+
+    @field_validator("owner_instructor")
+    @classmethod
+    def _strip_owner_or_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError(
+                "owner_instructor must not be empty; omit the field or use null"
+            )
         return value
 
     @field_validator("resources")

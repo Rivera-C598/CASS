@@ -42,6 +42,7 @@ def run(
         )
 
     meetings, rejected = build_meetings(raw_records)
+    imported_instructors = {meeting.instructor for meeting in meetings}
 
     rooms = load_rooms(rooms_path)
     sections = load_sections(sections_path)
@@ -53,6 +54,14 @@ def run(
 
     known_room_codes = {r.room_code for r in rooms}
     report = detect_conflicts(meetings, include_room_conflicts=validate_source_rooms)
+    for room in rooms:
+        if room.owner_instructor and room.owner_instructor not in imported_instructors:
+            report.add(
+                "WARNING", "ROOM_OWNER_NOT_IN_SOURCE",
+                f"{room.room_code} owner {room.owner_instructor!r} does not exactly match "
+                "an instructor in the imported workbooks. Ownership remains configured, "
+                "but it is inactive for this run.",
+            )
     if validate_source_rooms:
         report.findings.extend(detect_unknown_rooms(meetings, known_room_codes).findings)
     if correction_audit:

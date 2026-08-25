@@ -337,6 +337,27 @@ def run_session(
         suffix += 1
 
     selected_room_codes = set(selection["rooms"])
+    if selected_room_codes:
+        physical_instructors = {
+            meeting["instructor"]
+            for meeting in selected_meetings
+            if meeting["modality"] in {"F2F", "HYBRID"}
+        }
+        owned_codes_by_instructor: dict[str, set[str]] = {}
+        for room in room_catalog:
+            if room.owner_instructor:
+                owned_codes_by_instructor.setdefault(room.owner_instructor, set()).add(room.room_code)
+        excluded_owner_rooms = {
+            instructor: sorted(room_codes, key=str.casefold)
+            for instructor, room_codes in owned_codes_by_instructor.items()
+            if instructor in physical_instructors and not (room_codes & selected_room_codes)
+        }
+        if excluded_owner_rooms:
+            raise ValueError(
+                f"{selection_path}: room selection excludes every owned room for selected "
+                f"physical instructor(s): {excluded_owner_rooms}. Include at least one of "
+                "each instructor's owned rooms or remove that instructor from the selection."
+            )
     selected_rooms = [
         room for room in room_catalog
         if not selected_room_codes or room.room_code in selected_room_codes

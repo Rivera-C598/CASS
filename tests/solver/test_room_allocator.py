@@ -220,3 +220,81 @@ def test_time_limited_all_assigned_still_exposes_non_optimal_status(monkeypatch)
     assert result.status == "FEASIBLE"
     assert result.is_optimal is False
     assert result.time_limit_reached is True
+
+
+def test_owner_is_restricted_to_owned_room():
+    meetings = [_meeting("Owner", "BSIT 1A", course="PROG101")]
+    rooms = [
+        Room(
+            room_code="OWNED LAB", building="COT", capacity=100,
+            room_type="COMPUTER_LAB", owner_instructor="Owner",
+        ),
+        Room(room_code="TIGHT LAB", building="COT", capacity=40, room_type="COMPUTER_LAB"),
+    ]
+    profiles = {
+        "PROG101": CourseProfile(course_code="PROG101", comlab_requirement="STRONGLY_PREFERRED")
+    }
+    result = solve_room_allocation(meetings, rooms, {}, profiles)
+    assert result[0].room_code == "OWNED LAB"
+
+
+def test_owner_meeting_outweighs_multiple_non_owner_assignments():
+    meetings = [
+        _meeting("Owner", "OWNER SECTION", start="09:00", end="12:00", course="THEORY"),
+        _meeting("Rival A", "RIVAL A", start="09:00", end="10:30", course="PROG101"),
+        _meeting("Rival B", "RIVAL B", start="10:30", end="12:00", course="PROG101"),
+    ]
+    rooms = [Room(
+        room_code="OWNED LAB", building="COT", capacity=45,
+        room_type="COMPUTER_LAB", owner_instructor="Owner",
+    )]
+    profiles = {
+        "PROG101": CourseProfile(course_code="PROG101", comlab_requirement="STRONGLY_PREFERRED")
+    }
+    result = solve_room_allocation(meetings, rooms, {}, profiles)
+    assert result[0].room_code == "OWNED LAB"
+    assert result[1].room_code is None
+    assert result[2].room_code is None
+
+
+def test_owner_overrides_required_rival_when_no_fallback_exists():
+    meetings = [
+        _meeting("Owner", "OWNER SECTION", course="THEORY"),
+        _meeting("Required Rival", "RIVAL SECTION", course="MECHATRONICS"),
+    ]
+    rooms = [Room(
+        room_code="OWNED SPECIAL LAB", building="COT", capacity=45,
+        room_type="SPECIALIZED_LAB", owner_instructor="Owner",
+    )]
+    profiles = {
+        "MECHATRONICS": CourseProfile(
+            course_code="MECHATRONICS", specialized_requirement="REQUIRED"
+        )
+    }
+    result = solve_room_allocation(meetings, rooms, {}, profiles)
+    assert result[0].room_code == "OWNED SPECIAL LAB"
+    assert result[1].room_code is None
+
+
+def test_owned_room_is_shareable_when_owner_has_no_overlapping_meeting():
+    meetings = [_meeting("Visitor", "BSIT 1A")]
+    rooms = [Room(
+        room_code="OWNED ROOM", building="COT", capacity=45,
+        room_type="CLASSROOM", owner_instructor="Owner",
+    )]
+    result = solve_room_allocation(meetings, rooms, {}, {})
+    assert result[0].room_code == "OWNED ROOM"
+
+
+def test_unsatisfied_reason_names_actual_owner_occupant():
+    meetings = [
+        _meeting("Owner", "OWNER SECTION"),
+        _meeting("Visitor", "VISITOR SECTION"),
+    ]
+    rooms = [Room(
+        room_code="OWNED ROOM", building="COT", capacity=45,
+        room_type="CLASSROOM", owner_instructor="Owner",
+    )]
+    result = solve_room_allocation(meetings, rooms, {}, {})
+    assert result[0].room_code == "OWNED ROOM"
+    assert any("occupied by owner Owner" in reason for reason in result[1].reasons)

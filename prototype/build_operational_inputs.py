@@ -42,6 +42,48 @@ def build_operational_inputs(
         })
     rooms.extend(assumptions.get("additional_rooms", []))
 
+    # Validate BEFORE the duplicate-code/override checks below, not after -- a
+    # regression found in code review moved these checks ahead of validation,
+    # which (1) let a malformed additional_rooms entry (e.g. a typo'd key) raise
+    # a bare KeyError instead of a clear pydantic ValidationError, and (2) let
+    # two room_code values differing only by whitespace (e.g. "RM1" vs "RM1 ")
+    # both pass the duplicate check, then silently collapse to the same
+    # stripped room_code after Room's validator ran -- reintroducing exactly
+    # the duplicate-room-code solver bug fixed in commit 9c7ba12.
+    validated_rooms = [Room(**room) for room in rooms]
+
+    room_codes = [room.room_code for room in validated_rooms]
+    if len(room_codes) != len(set(room_codes)):
+        raise ValueError("Operational room roster contains duplicate room_code values")
+
+    owner_overrides = assumptions.get("room_owner_overrides", {})
+    if not isinstance(owner_overrides, dict):
+        raise ValueError("room_owner_overrides must be an object keyed by room_code")
+    unknown_owner_rooms = sorted(set(owner_overrides) - set(room_codes), key=str.casefold)
+    if unknown_owner_rooms:
+        raise ValueError(
+            f"room_owner_overrides contains unknown room_code values: {unknown_owner_rooms}"
+        )
+
+    resolved_rooms = []
+    for room in validated_rooms:
+        if room.room_code in owner_overrides:
+            override_owner = owner_overrides[room.room_code]
+            # A room whose owner_instructor was already set directly (e.g. on an
+            # additional_rooms entry) AND is also named in room_owner_overrides
+            # with a DIFFERENT instructor is an ambiguous, likely-accidental
+            # config -- fail loudly rather than silently pick one (found in
+            # review: the prior code clobbered the direct value with no warning).
+            if room.owner_instructor is not None and room.owner_instructor != override_owner:
+                raise ValueError(
+                    f"{room.room_code}: owner_instructor is set to {room.owner_instructor!r} "
+                    f"directly but room_owner_overrides sets it to {override_owner!r} -- "
+                    "remove one so the intended owner is unambiguous"
+                )
+            room = room.model_copy(update={"owner_instructor": override_owner})
+        resolved_rooms.append(room)
+    validated_rooms = resolved_rooms
+
     sections = [
         {
             "section_code": section["section_code"],
@@ -63,14 +105,11 @@ def build_operational_inputs(
         profile.update(overrides.get(course["course_code"], {}))
         profiles.append(profile)
 
-    # Validate before writing so generated files are guaranteed loadable.
-    validated_rooms = [Room(**room).model_dump() for room in rooms]
+    # Rooms were already validated above (before the duplicate/override checks);
+    # only sections/profiles still need validating before writing.
+    validated_rooms = [room.model_dump() for room in validated_rooms]
     validated_sections = [Section(**section).model_dump() for section in sections]
     validated_profiles = [CourseProfile(**profile).model_dump() for profile in profiles]
-    room_codes = [room["room_code"] for room in validated_rooms]
-    if len(room_codes) != len(set(room_codes)):
-        raise ValueError("Operational room roster contains duplicate room_code values")
-
     _write_json(output_dir / "rooms.json", validated_rooms)
     _write_json(output_dir / "sections.json", validated_sections)
     _write_json(output_dir / "course_profiles.json", validated_profiles)
@@ -80,6 +119,7 @@ def build_operational_inputs(
         "rooms": len(validated_rooms),
         "sections": len(validated_sections),
         "course_profiles": len(validated_profiles),
+        "owned_rooms": sum(room["owner_instructor"] is not None for room in validated_rooms),
         "default_room_capacity": assumptions["default_room_capacity"],
         "default_section_headcount": assumptions["default_section_headcount"],
         "notes": assumptions.get("notes", []),

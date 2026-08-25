@@ -73,3 +73,26 @@ def test_session_run_rejects_unknown_instructor_instead_of_silent_empty_output(t
         assert "instructors.list.json" in str(error)
     else:
         raise AssertionError("Unknown instructor should fail before allocation")
+
+
+def test_session_rejects_selection_that_excludes_instructors_owned_room(tmp_path):
+    session_dir = _create_session_from_demo(tmp_path)
+    room_catalog_path = session_dir / "config" / "rooms.catalog.json"
+    rooms = json.loads(room_catalog_path.read_text(encoding="utf-8"))
+    for room in rooms:
+        if room["room_code"] == "COMLAB 1":
+            room["owner_instructor"] = "Instructor Alpha"
+    room_catalog_path.write_text(json.dumps(rooms), encoding="utf-8")
+    (session_dir / "config" / "selection.json").write_text(json.dumps({
+        "instructors": ["Instructor Alpha"],
+        "sections": [],
+        "rooms": ["RM 101"],
+    }), encoding="utf-8")
+
+    try:
+        run_session(session_dir, time_limit_seconds=5)
+    except ValueError as error:
+        assert "excludes every owned room" in str(error)
+        assert "COMLAB 1" in str(error)
+    else:
+        raise AssertionError("Owned room exclusion should fail before allocation")

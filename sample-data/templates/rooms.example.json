@@ -4,6 +4,7 @@
     "building": "REPLACE_WITH_REAL_BUILDING",
     "capacity": 40,
     "room_type": "CLASSROOM",
+    "owner_instructor": null,
     "resources": {
       "projector": true,
       "internet": true

@@ -177,14 +177,16 @@ Current file:
     "building": "UNSPECIFIED",
     "capacity": 30,
     "room_type": "CLASSROOM",
-    "resources": {}
+    "resources": {},
+    "owner_instructor": null
   },
   {
     "room_code": "COMLAB 201",
     "building": "UNSPECIFIED",
     "capacity": 30,
     "room_type": "COMPUTER_LAB",
-    "resources": {"computers": 30}
+    "resources": {"computers": 30},
+    "owner_instructor": "Instructor, One"
   }
 ]
 ```
@@ -195,7 +197,16 @@ Rules:
 - `capacity` must be greater than zero.
 - `room_type` must be `CLASSROOM`, `COMPUTER_LAB`, or `SPECIALIZED_LAB`.
 - `resources` records installed resources or quantities; use `{}` when unknown.
+- `owner_instructor` is optional and must exactly match a canonical name from
+  `extracted/instructors.list.json`. Use `null` for no owner.
 - Only rooms listed in the file passed to `--rooms` can be assigned.
+
+An owner instructor's F2F/HYBRID meetings can only use rooms owned by that
+instructor. Owner meetings take priority over visitors, including visitors with
+REQUIRED resource needs. The room is still shared normally whenever the owner
+has no overlapping meeting. In a session, do not select an owner instructor
+while excluding all of that instructor's owned rooms; CASS rejects that setup
+instead of silently moving the owner.
 
 ### `sections.json` — section enrollment/headcount
 
@@ -397,6 +408,18 @@ python -m prototype.build_operational_inputs \
 
 The build command regenerates `rooms.json`, `sections.json`,
 `course_profiles.json`, and `filter.json` inside `sample-data/operational`.
+Put durable ownership entries in the assumptions file so regeneration keeps
+them:
+
+```json
+{
+  "room_owner_overrides": {
+    "COMLAB 201": "Instructor, One"
+  }
+}
+```
+
+Unknown room codes in `room_owner_overrides` are rejected as likely typos.
 Keep one-off files such as `rooms.selected.json` separately named.
 
 ## 7. Read the generated workbook

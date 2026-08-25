@@ -132,12 +132,28 @@ An array of rooms the solver may use:
     "building": "COT",
     "capacity": 40,
     "room_type": "COMPUTER_LAB",
-    "resources": {"computers": 40, "internet": true}
+    "resources": {"computers": 40, "internet": true},
+    "owner_instructor": "Instructor, One"
   }
 ]
 ```
 
 Room types are `CLASSROOM`, `COMPUTER_LAB`, or `SPECIALIZED_LAB`. Room codes must be unique.
+`owner_instructor` is optional; use `null` or omit it for an unowned room. The name must exactly
+match the canonical instructor name in the imported schedule. An owner's physical meetings stay
+in rooms they own and take priority there, but non-owners may use the room when no owner meeting
+overlaps.
+
+When regenerating operational inputs, store ownership in the approved assumptions so it is not
+overwritten:
+
+```json
+{
+  "room_owner_overrides": {
+    "COMLAB 1": "Instructor, One"
+  }
+}
+```
 
 ### `sections.json`
 

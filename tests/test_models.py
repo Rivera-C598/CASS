@@ -26,6 +26,24 @@ def test_room_type_and_resources():
     assert r.resources["computers"] == 40
 
 
+def test_room_owner_defaults_to_none_and_strips_name():
+    plain = Room(room_code="R1", building="COT", capacity=40, room_type="CLASSROOM")
+    owned = Room(
+        room_code="R2", building="COT", capacity=40, room_type="CLASSROOM",
+        owner_instructor="  Instructor, One  ",
+    )
+    assert plain.owner_instructor is None
+    assert owned.owner_instructor == "Instructor, One"
+
+
+def test_room_owner_rejects_whitespace_only_name():
+    with pytest.raises(ValidationError, match="owner_instructor must not be empty"):
+        Room(
+            room_code="R1", building="COT", capacity=40, room_type="CLASSROOM",
+            owner_instructor="   ",
+        )
+
+
 def test_section_defaults_headcount():
     s = Section(section_code="BSIT 3A")
     assert s.headcount == 40
