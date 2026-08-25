@@ -26,7 +26,10 @@ tested.
 - No UI, no web app, no database. Script + file based only (JSON/YAML/CSV in, `.xlsx` out).
 - Day/start/end/instructor/section assignment is NOT solved — only room/resource allocation.
   (Full timetable generation is Phase 7 in the parent doc.)
-- No policy engine (Monday flag ceremony, Friday-online, holidays) — Phase 5.
+- No general policy engine (Monday flag ceremony, holidays, reversible base+override
+  architecture, toggle on/off, audit trail) — Phase 5. One exception: a hardcoded Friday-online
+  guard (§8b) ships now because it reflects a real, currently-active university policy, not a
+  hypothetical — see §8b for why this doesn't count as building the full Policy Engine early.
 - No Repair Mode, no schedule versioning/locking/audit trail — Phases 5, 6, 28-31.
 - No full minute-level fairness tracking (parent doc §14 — weekly min-F2F/preferred-access
   apportionment across a course's total contact hours). Not needed here because every meeting
@@ -147,7 +150,9 @@ Three plain files, independent of the real xlsx import, editable by hand for any
 - `sections.json` — section_code -> headcount, for capacity checking (H004).
 - `course_profiles.json` — course_code -> resource requirement levels, per §5.
 - filter config — list of instructor names and/or section codes to include; narrows the fully
-  normalized real dataset down to the test subset before solving.
+  normalized real dataset down to whatever subset the operator wants to work with. The operator
+  freely decides the instructor roster and the room roster for any given run — any size, any
+  composition, not tied to a fixed "test mode" — this is core solver behavior, not a special case.
 
 ## 7. Solver (OR-Tools CP-SAT)
 
@@ -202,13 +207,38 @@ rather than a bare "no solution" — directly satisfying parent doc §40-41.
   room double-booking, malformed time ranges, room codes referenced in the real data but absent
   from `rooms.json`, duplicate meetings, missing required fields.
 
+### 8b. Friday-Online Guard
+
+A currently-active real university policy: Friday classes are online-only, no physical room
+needed. Confirmed already present in the real data itself (e.g. `RM 29`'s Friday column shows
+`"Alternative Learning Modality CME 5"` instead of a room code — picked up automatically by the
+modality-inference rule in §8).
+
+To make this hold regardless of data source (real import AND hand-authored test meetings), one
+explicit normalization-time rule ships in this slice:
+
+```python
+if meeting.day == "FRIDAY":
+    meeting.modality = "ONLINE"
+    meeting.room = None
+```
+
+Applied after modality inference, before validation/solving — so the solver never attempts to
+allocate a room for a Friday meeting, however that meeting's data originated. This is a single
+hardcoded guard, not the general Policy Engine: no toggle, no reversibility, no base+override
+layering, no scope/date-range targeting (doc §23-27). It exists because the policy is real and
+active today, not because Phase 5 is being pulled forward. When the real Policy Engine is built,
+this guard is replaced by an equivalent `ONLINE_ONLY` policy record scoped to Friday — swapping
+it out should be a small, isolated change precisely because it's kept this simple now.
+
 ## 9. Output — `CASS_FINAL_SCHEDULE.xlsx`
 
 Built with `xlsxwriter` (parent doc's pick — supports the merged-cell spans needed for a visual
 timetable grid). Sheets in this slice:
 
-- **ROOM UTILIZATION** — one grid (all rooms x day x time) showing instructor/course/section per
-  occupied cell.
+- **ROOM - <room_code>** — one sheet per room (mirroring the real
+  `DAY and NIGHT CLASS ROOM UTILIZATION.xlsx` shape exactly), MON-SUN x time grid, showing
+  instructor/course/section per occupied cell.
 - **INSTRUCTOR - <name>** — one sheet per instructor, MON-SUN x time grid, classes spanning their
   true duration visually (parent doc §48).
 - **SECTION SCHEDULES** — same grid style, one sheet per section.
