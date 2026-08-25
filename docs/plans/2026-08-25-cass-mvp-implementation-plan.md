@@ -1382,6 +1382,8 @@ git add prototype/inputs/filter_config.py tests/inputs/test_filter_config.py
 git commit -m "feat: operator-chosen instructor/section filter"
 ```
 
+**AMENDMENT (added after code review):** `load_filter_config` now raises `ValueError` on an unrecognized top-level key (e.g. `"instructor"` typo'd for `"instructors"`) or a non-list value for either key -- both are the mirror-image risk of Task 10's silent-overwrite finding: here, a typo'd key would silently no-op the filter and pass every meeting through unfiltered, rather than narrowing anything. Three more tests added: unrecognized-key raises, non-list-value raises, and both filters combining as AND (previously untested in combination). `apply_filter`'s docstring now states the AND semantics explicitly. Total test count is 6, not 3.
+
 ---
 
 ## Task 12: Validator — Conflict Detection
