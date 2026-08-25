@@ -11,13 +11,18 @@ def parse_faculty_workbook(path: str) -> list[dict]:
     records = []
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
+        # D15 is preferred over the sheet tab name when both exist. A few real
+        # sheets have D15 and the tab name disagree (spelling variant, or a
+        # suffix like " L." present in one but not the other) with no current
+        # cross-check, so a caller filtering by instructor name (Task 11)
+        # should expect the D15-derived name, not necessarily the Excel tab name.
         instructor = ws["D15"].value or sheet_name
         for block in scan_blocks(ws):
-            if not block.course_field:
+            if not block.course_field and not block.suspect:
                 continue
             records.append({
                 "instructor": str(instructor).strip(),
-                "course_code": block.course_field.lstrip("-").strip(),
+                "course_code": (block.course_field or "").lstrip("-").strip(),
                 "section": block.section_field,
                 "room_field": block.room_field,
                 "day": block.day,

@@ -906,6 +906,31 @@ def test_record_carries_suspect_flag_from_scanner(tmp_path):
     records = parse_faculty_workbook(str(path))
     assert len(records) == 1
     assert records[0]["suspect"] is True
+
+
+def test_suspect_block_with_missing_course_field_is_not_dropped(tmp_path):
+    # A suspect block whose course cell (r-3) is blank must still produce a
+    # record -- the "flag anomalies, never silently discard" principle means
+    # a suspect block has to reach build_meetings' rejected list, not vanish
+    # because course_field happened to be None (see block_scanner.py docstring).
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["D15"] = "Test Instructor"
+    ws["C21"] = "Monday"
+    # C22 (course cell) intentionally left blank -> course_field will be None
+    ws["C23"] = "BSIT 1A - 26"
+    ws["C24"] = "RM 29"
+    # implausible hour (start_hour < 5) trips the suspect heuristic
+    ws["C25"] = "01:00 - 04:00"
+    path = tmp_path / "suspect_missing_course_test.xlsx"
+    wb.save(path)
+
+    records = parse_faculty_workbook(str(path))
+    assert len(records) == 1
+    assert records[0]["suspect"] is True
+    assert records[0]["course_code"] == ""
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -931,13 +956,18 @@ def parse_faculty_workbook(path: str) -> list[dict]:
     records = []
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
+        # D15 is preferred over the sheet tab name when both exist. A few real
+        # sheets have D15 and the tab name disagree (spelling variant, or a
+        # suffix like " L." present in one but not the other) with no current
+        # cross-check, so a caller filtering by instructor name (Task 11)
+        # should expect the D15-derived name, not necessarily the Excel tab name.
         instructor = ws["D15"].value or sheet_name
         for block in scan_blocks(ws):
-            if not block.course_field:
+            if not block.course_field and not block.suspect:
                 continue
             records.append({
                 "instructor": str(instructor).strip(),
-                "course_code": block.course_field.lstrip("-").strip(),
+                "course_code": (block.course_field or "").lstrip("-").strip(),
                 "section": block.section_field,
                 "room_field": block.room_field,
                 "day": block.day,
@@ -950,12 +980,14 @@ def parse_faculty_workbook(path: str) -> list[dict]:
 
 **AMENDMENT (added after a Task 7 code-review finding):** the `"suspect": block.suspect` line is required, not optional decoration -- without it, every real record reaching `build_meeting` (Task 7) has the key absent, `raw.get("suspect", False)` silently defaults to `False`, and Task 7's entire suspect-rejection safety net becomes dead code for real data. This is why `test_record_carries_suspect_flag_from_scanner` and `test_known_record_is_not_suspect` above exist -- they fail if this line is missing.
 
+**AMENDMENT (added after a Task 8 code-review finding):** the original `if not block.course_field: continue` guard ran *before* the record dict (and its `suspect` key) was ever built, so a suspect block with `course_field=None` -- a realistic corrupted/misaligned combination, confirmed possible by construction even though not currently present in the two real faculty files -- was silently dropped with zero trace, never reaching `build_meetings`' `rejected` list. This directly violated the "flag anomalies, never silently discard" principle from `block_scanner.py`'s own docstring. Fixed by changing the guard to `if not block.course_field and not block.suspect: continue` (a suspect block always produces a record, regardless of its course_field) and changing `block.course_field.lstrip("-").strip()` to `(block.course_field or "").lstrip("-").strip()` so building that record doesn't crash on `None.lstrip()`. This is safe downstream because `build_meeting` (Task 7) checks `raw.get("suspect")` and rejects before ever touching `course_code`. `test_suspect_block_with_missing_course_field_is_not_dropped` above exists to catch a regression here.
+
 - [ ] **Step 4: Run test to verify it passes**
 
 ```bash
 pytest tests/importers/test_faculty_importer.py -v
 ```
-Expected: 6 passed
+Expected: 7 passed
 
 - [ ] **Step 5: Commit**
 

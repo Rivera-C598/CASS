@@ -76,3 +76,28 @@ def test_record_carries_suspect_flag_from_scanner(tmp_path):
     records = parse_faculty_workbook(str(path))
     assert len(records) == 1
     assert records[0]["suspect"] is True
+
+
+def test_suspect_block_with_missing_course_field_is_not_dropped(tmp_path):
+    # A suspect block whose course cell (r-3) is blank must still produce a
+    # record -- the "flag anomalies, never silently discard" principle means
+    # a suspect block has to reach build_meetings' rejected list, not vanish
+    # because course_field happened to be None (see block_scanner.py docstring).
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["D15"] = "Test Instructor"
+    ws["C21"] = "Monday"
+    # C22 (course cell) intentionally left blank -> course_field will be None
+    ws["C23"] = "BSIT 1A - 26"
+    ws["C24"] = "RM 29"
+    # implausible hour (start_hour < 5) trips the suspect heuristic
+    ws["C25"] = "01:00 - 04:00"
+    path = tmp_path / "suspect_missing_course_test.xlsx"
+    wb.save(path)
+
+    records = parse_faculty_workbook(str(path))
+    assert len(records) == 1
+    assert records[0]["suspect"] is True
+    assert records[0]["course_code"] == ""
