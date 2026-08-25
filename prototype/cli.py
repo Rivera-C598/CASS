@@ -1,5 +1,8 @@
 import argparse
+import os
 import sys
+
+from pydantic import ValidationError
 
 from prototype.importers.faculty_importer import parse_faculty_workbook
 from prototype.normalizers.build_meetings import build_meetings
@@ -58,9 +61,23 @@ def run(faculty_xlsx_paths, rooms_path, sections_path, course_profiles_path, fil
     ]
 
     conflicts_lines = [f"[{f.severity}] {f.category}: {f.message}" for f in report.findings] + unsatisfied_lines
+    pre_export_count = len(conflicts_lines)
 
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+
+    # write_schedule_workbook extends conflicts_lines in place with any
+    # export-time finding it had to raise (an out-of-grid meeting time, or a
+    # defensive overlap catch) -- fold those into `report` too, not just the
+    # exported sheet, so report.has_errors / report.findings stay complete for
+    # a caller inspecting the returned report rather than re-opening the xlsx
+    # (found in code review: previously these two views could silently diverge).
     write_schedule_workbook(output_path, meetings, assignments, conflicts_lines, summary_lines)
-    return report, assignments
+    for line in conflicts_lines[pre_export_count:]:
+        report.add("WARNING", "EXPORT_SKIPPED_ENTRY", line)
+
+    return meetings, report, assignments
 
 
 def main():
@@ -74,9 +91,18 @@ def main():
     parser.add_argument("--output", default="output/CASS_FINAL_SCHEDULE.xlsx")
     args = parser.parse_args()
 
-    report, _ = run(
-        args.faculty_xlsx, args.rooms, args.sections, args.course_profiles, args.filter, args.output,
-    )
+    try:
+        _, report, _ = run(
+            args.faculty_xlsx, args.rooms, args.sections, args.course_profiles, args.filter, args.output,
+        )
+    except (ValueError, ValidationError, FileNotFoundError) as e:
+        # Hand-authored input files (rooms.json/sections.json/course_profiles.json/
+        # filter config) raise deliberately-worded errors for operator mistakes
+        # (duplicate keys, wrong-typed values, malformed entries) -- surface the
+        # message cleanly instead of a raw traceback (found in code review).
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
     if report.has_errors:
         print("Validation errors found -- see CONFLICTS sheet.", file=sys.stderr)
     print(f"Wrote {args.output}")

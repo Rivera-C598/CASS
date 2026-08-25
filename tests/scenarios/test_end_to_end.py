@@ -1,5 +1,7 @@
 import json
+import os
 import openpyxl
+import pytest
 
 from prototype.cli import run
 
@@ -59,7 +61,7 @@ def test_end_to_end_pipeline(tmp_path):
 
     output_path = tmp_path / "CASS_FINAL_SCHEDULE.xlsx"
 
-    report, assignments = run(
+    meetings, report, assignments = run(
         faculty_xlsx_paths=[str(workbook_path)],
         rooms_path=str(rooms_path),
         sections_path=str(sections_path),
@@ -77,3 +79,82 @@ def test_end_to_end_pipeline(tmp_path):
     # the Friday meeting must not appear on any ROOM sheet (forced ONLINE)
     friday_assignment = next(a for a in assignments if a.meeting_index == 2)
     assert friday_assignment.room_code is None
+
+    # run() must return meetings too -- a caller other than main() needs it to
+    # resolve an Assignment.meeting_index back to an instructor/course/section
+    # without re-running the pipeline (found in code review).
+    assert meetings[friday_assignment.meeting_index].course_code == "AP6"
+
+
+def test_run_creates_missing_output_directory(tmp_path):
+    workbook_path = tmp_path / "faculty.xlsx"
+    _build_test_workbook(workbook_path)
+    rooms_path = tmp_path / "rooms.json"
+    rooms_path.write_text(json.dumps([]))
+    sections_path = tmp_path / "sections.json"
+    sections_path.write_text(json.dumps([]))
+    course_profiles_path = tmp_path / "course_profiles.json"
+    course_profiles_path.write_text(json.dumps([]))
+
+    output_path = tmp_path / "nested" / "does" / "not" / "exist" / "out.xlsx"
+    run(
+        faculty_xlsx_paths=[str(workbook_path)],
+        rooms_path=str(rooms_path),
+        sections_path=str(sections_path),
+        course_profiles_path=str(course_profiles_path),
+        filter_path=None,
+        output_path=str(output_path),
+    )
+    assert output_path.exists()
+
+
+def test_run_raises_clear_error_for_malformed_rooms_json(tmp_path):
+    workbook_path = tmp_path / "faculty.xlsx"
+    _build_test_workbook(workbook_path)
+    rooms_path = tmp_path / "rooms.json"
+    # missing required "capacity" field
+    rooms_path.write_text(json.dumps([{"room_code": "RM 29", "building": "TEST", "room_type": "CLASSROOM"}]))
+    sections_path = tmp_path / "sections.json"
+    sections_path.write_text(json.dumps([]))
+    course_profiles_path = tmp_path / "course_profiles.json"
+    course_profiles_path.write_text(json.dumps([]))
+
+    with pytest.raises(Exception):  # pydantic ValidationError -- caught and re-raised cleanly by main(), not run()
+        run(
+            faculty_xlsx_paths=[str(workbook_path)],
+            rooms_path=str(rooms_path),
+            sections_path=str(sections_path),
+            course_profiles_path=str(course_profiles_path),
+            filter_path=None,
+            output_path=str(tmp_path / "out.xlsx"),
+        )
+
+
+def test_main_reports_malformed_input_cleanly_not_as_traceback(tmp_path, monkeypatch, capsys):
+    workbook_path = tmp_path / "faculty.xlsx"
+    _build_test_workbook(workbook_path)
+    rooms_path = tmp_path / "rooms.json"
+    rooms_path.write_text(json.dumps([{"room_code": "RM 29", "building": "TEST", "room_type": "CLASSROOM"}]))
+    sections_path = tmp_path / "sections.json"
+    sections_path.write_text(json.dumps([]))
+    course_profiles_path = tmp_path / "course_profiles.json"
+    course_profiles_path.write_text(json.dumps([]))
+
+    import sys as _sys
+    from prototype.cli import main
+
+    monkeypatch.setattr(_sys, "argv", [
+        "cli.py",
+        "--faculty-xlsx", str(workbook_path),
+        "--rooms", str(rooms_path),
+        "--sections", str(sections_path),
+        "--course-profiles", str(course_profiles_path),
+        "--output", str(tmp_path / "out.xlsx"),
+    ])
+
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "Error:" in captured.err
+    assert "Traceback" not in captured.err
