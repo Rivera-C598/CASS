@@ -2229,6 +2229,14 @@ git add prototype/exporters/xlsx_writer.py tests/exporters/test_xlsx_writer.py
 git commit -m "feat: Excel exporter with per-room/instructor/section grid sheets"
 ```
 
+**AMENDMENT (added after code review -- two confirmed-reachable critical bugs, reproduced against real data):**
+
+1. **The `room_code = assignment.room_code or meeting.room` fallback crashed the entire export with no output file produced.** When the solver's escape valve leaves a meeting unassigned (its own documented, expected behavior under real room scarcity -- exactly what Task 15's shortfall reporting exists because it anticipates), the exporter fell back to that meeting's raw pre-solve room field. If another meeting was validly solver-confirmed for that same room/time, both landed in the same ROOM-sheet bucket and `merge_range` raised `OverlappingRange`, uncaught, with the whole (in-memory-buffered) workbook lost. Fixed: only a solver-CONFIRMED `assignment.room_code` ever populates a ROOM sheet now -- never the raw `meeting.room` fallback. Since `NoOverlap` already guarantees solver-confirmed placements never overlap each other, ROOM sheets are now provably crash-free on this path.
+2. **A real record starts before the grid window and silently vanished with zero trace.** `COT DAY/NIGHT FACULTY SCHEDULE.xlsx` contains a Saturday 06:00-09:00 meeting, before the original 07:00 grid start. `xlsxwriter`'s `write()`/`merge_range()` return -1 on an out-of-bounds row rather than raising, so the meeting was simply absent from the output with no CONFLICTS entry, no error, nothing. Fixed: grid widened to 06:00-22:00 (confirmed this covers all 1,160 real meetings across both faculty workbooks, 0 remain out-of-grid), AND `_write_grid_sheet` now defensively checks bounds for anything still outside the window and reports it as a CONFLICTS-sheet finding instead of attempting the write.
+3. **Same defensive pass also closed the general overlap case** (two meetings for the same instructor/section/room at an overlapping time -- a real data problem `detect_conflicts` should already flag, but the exporter must not trust that gate ran): `_write_grid_sheet` now tracks claimed cells per sheet and reports (rather than crashes on) any entry that would overlap one already placed.
+
+`_write_grid_sheet`'s signature changed: it now returns `list[str]` (descriptions of anything it couldn't place), and `write_schedule_workbook` extends the caller's `conflicts_findings` list in place with these before writing the CONFLICTS sheet. Four regression tests added (merged-span correctness, unassigned-meeting-doesn't-crash-or-appear-on-room-sheet, out-of-grid-time-is-reported, overlap-is-reported). Total test count for this task is 5, not 1.
+
 ---
 
 ## Task 17: CLI and End-to-End Scenario Test
