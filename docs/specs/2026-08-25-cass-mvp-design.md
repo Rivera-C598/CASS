@@ -184,10 +184,22 @@ weight first):
 One CP-SAT model, one solve. Not staged into multiple sequential solves — simplest correct
 approach at this scale; revisit only if weight-tuning between tiers becomes unmanageable.
 
-**Infeasibility explanation:** use CP-SAT's assumption literals
-(`AddAssumption` / `SufficientAssumptionsForInfeasibility`) so that when a meeting cannot be
-satisfied, CASS can report *why* (e.g. "COMLAB 1: occupied"; "COMLAB 2: capacity insufficient")
-rather than a bare "no solution" — directly satisfying parent doc §40-41.
+**Infeasibility explanation:** ~~use CP-SAT's assumption literals (`AddAssumption` /
+`SufficientAssumptionsForInfeasibility`)~~ **(superseded during implementation, see below)**
+so that when a meeting cannot be satisfied, CASS can report *why* (e.g. "COMLAB 1: occupied";
+"COMLAB 2: capacity insufficient") rather than a bare "no solution" — directly satisfying parent
+doc §40-41.
+
+**Implementation update (Task 14):** the escape-valve design actually used (every meeting gets an
+"unassigned" boolean with a huge negative objective weight, rather than a hard must-assign
+constraint) keeps the model provably always feasible — CP-SAT's assumption-based infeasibility
+API is for explaining a genuinely *infeasible* model, which this design deliberately never
+produces. Explanations are instead generated post-solve by a plain heuristic
+(`explain_unsatisfied`, `prototype/solver/room_allocator.py`): for each candidate room, report
+why it was structurally excluded (capacity, required type, missing resource) or, if it was a
+valid candidate but simply not chosen, report it as lost to a higher-priority assignment. This is
+simpler than the assumption-literal approach and satisfies the same requirement (§40-41) without
+needing the model to ever go infeasible.
 
 ## 8. Import / Normalize / Validate
 

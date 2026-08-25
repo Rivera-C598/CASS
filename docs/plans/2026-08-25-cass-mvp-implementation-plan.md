@@ -1964,6 +1964,14 @@ git add prototype/solver/room_allocator.py tests/solver/test_room_allocator.py
 git commit -m "feat: CP-SAT room allocator with escape-valve unassigned handling"
 ```
 
+**AMENDMENT (added after code review of the core solver -- three fixes):**
+
+1. **Critical: unclamped capacity-tightness term silently inverted the priority order.** `weight -= (room.capacity - section.headcount)` is unbounded, so a large capacity room can lose to a snug one even when it's the STRONGLY_PREFERRED/first-year match -- design doc §7 states this term is the *lowest*-priority tier, meant only to break ties among rooms already equal on every tier above. Reproduced concretely: a 200-capacity COMLAB lost to a 21-capacity CLASSROOM for a 20-student STRONGLY_PREFERRED comlab course. Fixed by clamping: `weight -= min(room.capacity - section.headcount, PREFERRED_BONUS - 1)` -- the term can now never exceed `PREFERRED_BONUS - 1` in magnitude, so it's strictly dominated by every real preference bonus.
+2. **Important: `solver.Solve(model)`'s status was never checked.** `solver.Value(x)` does not raise on an `UNKNOWN` status -- it silently returns 0 for every variable, which would make every F2F meeting look like a genuine room conflict instead of "solver didn't converge." Fixed by checking `status in (cp_model.OPTIMAL, cp_model.FEASIBLE)` and, if not, returning a distinct `"solver did not converge (status: ...)"` reason for every F2F meeting instead of trusting fabricated zero-values. Not expected to trigger at this project's scale (the model is provably always feasible), but cheap defensive hardening.
+3. **Important: `explain_unsatisfied([])` (empty room roster) returned `[]`**, contradicting the file's own "never a silent failure" principle -- an empty/misloaded `rooms.json` would show a bare "unassigned, no reason given" on the CONFLICTS sheet. Fixed: returns `["no rooms configured"]` when `rooms` is empty.
+
+Four regression tests added: `test_capacity_slack_never_outweighs_strongly_preferred_match` (reproduces the exact scenario from finding #1, confirmed to fail without the clamp), `test_partial_time_overlap_is_still_a_conflict` and `test_three_meetings_two_rooms_one_unassigned` (coverage gaps noted in review -- no prior test exercised a genuine partial-overlap or a 3-vs-2 contention), `test_empty_room_roster_gives_diagnosable_reason`. Total test count for this task is 10, not 6.
+
 ---
 
 ## Task 15: Solver — COMLAB Shortfall Reporting
