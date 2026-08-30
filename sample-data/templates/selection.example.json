@@ -1,0 +1,17 @@
+{
+  "instructors": [],
+  "sections": [],
+  "rooms": [
+    "COMLAB 201",
+    "COMLAB 202",
+    "COMLAB 203",
+    "COMLAB 204"
+  ],
+  "offerings": [
+    {
+      "instructor": "REPLACE_WITH_EXACT_INSTRUCTOR_NAME",
+      "course_code": "REPLACE_WITH_EXACT_COURSE_CODE",
+      "section": "REPLACE_WITH_EXACT_SECTION_CODE"
+    }
+  ]
+}

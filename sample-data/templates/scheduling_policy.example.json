@@ -1,0 +1,23 @@
+{
+  "flexible_time": true,
+  "slot_minutes": 30,
+  "minimum_meeting_minutes": 60,
+  "owner_minimum_meeting_minutes": 120,
+  "minimum_weekly_meetings_per_offering": 1,
+  "num_search_workers": 8,
+  "final_stage_reserve_seconds": 600,
+  "instructor_room_preferences": {},
+  "instructor_preferences": {
+    "REPLACE_WITH_EXACT_INSTRUCTOR_NAME": {
+      "preferred_room_codes": [
+        "COMLAB 204"
+      ],
+      "preferred_room_types": [
+        "COMPUTER_LAB"
+      ],
+      "preferred_zones": [
+        "COT"
+      ]
+    }
+  }
+}

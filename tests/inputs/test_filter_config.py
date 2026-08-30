@@ -68,3 +68,21 @@ def test_both_filters_combine_as_and(tmp_path):
     result = apply_filter(meetings, config)
     assert len(result) == 1
     assert result[0].instructor == "A" and result[0].section == "BSIT 1A"
+
+
+def test_filter_by_exact_offering_keeps_other_subjects_separate(tmp_path):
+    path = tmp_path / "filter.json"
+    path.write_text(json.dumps({
+        "offerings": [{
+            "instructor": "A", "course_code": "LAB101", "section": "BSIT 1A",
+        }],
+    }))
+    config = load_filter_config(str(path))
+    meetings = [
+        Meeting(instructor="A", course_code="LAB101", section="BSIT 1A", year_level=1,
+                day="MONDAY", start_time="09:00", end_time="10:00", modality="F2F"),
+        Meeting(instructor="A", course_code="GEC101", section="BSIT 1A", year_level=1,
+                day="TUESDAY", start_time="09:00", end_time="10:00", modality="F2F"),
+    ]
+    result = apply_filter(meetings, config)
+    assert [meeting.course_code for meeting in result] == ["LAB101"]

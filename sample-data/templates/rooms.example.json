@@ -5,6 +5,12 @@
     "capacity": 40,
     "room_type": "CLASSROOM",
     "owner_instructor": null,
+    "location_zone": "MAIN",
+    "use_priority": "NORMAL",
+    "travel_penalty": 0,
+    "allowed_course_codes": null,
+    "unavailable_days": [],
+    "reserved_instructor_by_day": {},
     "resources": {
       "projector": true,
       "internet": true

@@ -32,11 +32,82 @@ def test_required_specialized_restricts_to_specialized_lab_only():
     assert [r.room_code for r in candidates] == ["MECH LAB"]
 
 
+def test_required_named_specialized_resource_rejects_other_specialized_labs():
+    section = Section(section_code="PE 1", headcount=25)
+    profile = CourseProfile(
+        course_code="PATHFit 1", specialized_resource="gym",
+        specialized_requirement="REQUIRED",
+    )
+    rooms = _rooms() + [
+        Room(
+            room_code="KADASIG GYM 1", building="KADASIG", capacity=30,
+            room_type="SPECIALIZED_LAB", resources={"gym": True},
+        ),
+    ]
+
+    candidates = candidate_rooms(section, profile, rooms)
+
+    assert [room.room_code for room in candidates] == ["KADASIG GYM 1"]
+
+
 def test_not_needed_allows_any_room_type_that_fits_capacity():
     section = Section(section_code="BSIT 2A", headcount=20)
     profile = CourseProfile(course_code="THEORY101")
     candidates = candidate_rooms(section, profile, _rooms())
     assert {r.room_code for r in candidates} == {"RM 29", "COMLAB 1", "MECH LAB"}
+
+
+def test_room_course_allowlist_keeps_ordinary_courses_out_of_shared_facility_zone():
+    section = Section(section_code="BSIT 1A", headcount=20)
+    gym = Room(
+        room_code="KADASIG GYM 1", building="KADASIG", capacity=30,
+        room_type="SPECIALIZED_LAB", resources={"gym": True},
+        allowed_course_codes=["PATHFit 1", "PATHFit 2", "PATHFit 3"],
+    )
+
+    lecture_candidates = candidate_rooms(
+        section, CourseProfile(course_code="GEC-MMW"), [gym],
+    )
+    pathfit_candidates = candidate_rooms(
+        section,
+        CourseProfile(
+            course_code="PATHFit 1", specialized_requirement="REQUIRED",
+            min_resources={"gym": 1},
+        ),
+        [gym],
+    )
+
+    assert lecture_candidates == []
+    assert [room.room_code for room in pathfit_candidates] == ["KADASIG GYM 1"]
+
+
+def test_room_unavailable_day_is_a_hard_candidate_constraint():
+    section = Section(section_code="BSIT 1A", headcount=20)
+    room = Room(
+        room_code="RM 41", building="COT", capacity=30,
+        room_type="CLASSROOM", unavailable_days=["SATURDAY"],
+    )
+    profile = CourseProfile(course_code="GEC-MMW")
+
+    assert candidate_rooms(section, profile, [room], day="FRIDAY") == [room]
+    assert candidate_rooms(section, profile, [room], day="SATURDAY") == []
+
+
+def test_reserved_instructor_can_use_otherwise_unavailable_room_on_reserved_day():
+    section = Section(section_code="BIT ELEC - 1A N 26", headcount=20)
+    room = Room(
+        room_code="RM 41", building="COT", capacity=30,
+        room_type="CLASSROOM", unavailable_days=["SATURDAY"],
+        reserved_instructor_by_day={"SATURDAY": "Mata, John Loie"},
+    )
+    profile = CourseProfile(course_code="ElcTech 111")
+
+    assert candidate_rooms(
+        section, profile, [room], day="SATURDAY", instructor="Mata, John Loie",
+    ) == [room]
+    assert candidate_rooms(
+        section, profile, [room], day="SATURDAY", instructor="Other Instructor",
+    ) == []
 
 
 def test_min_resources_excludes_insufficient_room():

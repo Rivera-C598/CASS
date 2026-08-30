@@ -19,6 +19,102 @@ def test_sufficient_rooms_all_assigned():
     assert all(a.room_code is not None for a in assignments)
 
 
+def test_fixed_solver_avoids_last_resort_room_when_normal_room_is_available():
+    meetings = [_meeting("A", "BSIT 1A")]
+    rooms = [
+        Room(room_code="NEAR", building="COT", capacity=45, room_type="CLASSROOM"),
+        Room(
+            room_code="FAR", building="COT", capacity=45, room_type="CLASSROOM",
+            use_priority="LAST_RESORT", travel_penalty=100,
+        ),
+    ]
+    result = solve_room_allocation(meetings, rooms, {}, {})
+    assert result.assignments[0].room_code == "NEAR"
+
+
+def test_fixed_solver_never_uses_room_on_unavailable_day():
+    meetings = [_meeting("A", "BSIT 1A", day="SATURDAY")]
+    rooms = [
+        Room(
+            room_code="RM 41", building="COT", capacity=45,
+            room_type="CLASSROOM", unavailable_days=["SATURDAY"],
+        ),
+        Room(room_code="RM 40", building="COT", capacity=45, room_type="CLASSROOM"),
+    ]
+
+    result = solve_room_allocation(meetings, rooms, {}, {})
+
+    assert result.assignments[0].room_code == "RM 40"
+
+
+def test_fixed_solver_honors_day_specific_room_reservation():
+    meetings = [
+        _meeting("Mata, John Loie", "BIT ELEC - 1A N 26", day="SATURDAY"),
+        _meeting("Other", "BSIT 1A", day="SATURDAY"),
+    ]
+    rooms = [
+        Room(
+            room_code="RM 41", building="COT", capacity=45,
+            room_type="CLASSROOM", unavailable_days=["SATURDAY"],
+            reserved_instructor_by_day={"SATURDAY": "Mata, John Loie"},
+        ),
+        Room(room_code="RM 40", building="COT", capacity=45, room_type="CLASSROOM"),
+    ]
+
+    result = solve_room_allocation(meetings, rooms, {}, {})
+
+    assigned = {
+        meetings[item.meeting_index].instructor: item.room_code
+        for item in result.assignments
+    }
+    assert assigned == {"Mata, John Loie": "RM 41", "Other": "RM 40"}
+
+
+def test_allowed_room_types_hard_excludes_comlab_for_gec():
+    meetings = [_meeting("A", "BSIT 1A", course="PATHFit 1")]
+    rooms = [
+        Room(room_code="LECTURE", building="COT", capacity=45, room_type="CLASSROOM"),
+        Room(room_code="COMLAB", building="COT", capacity=45, room_type="COMPUTER_LAB"),
+    ]
+    profiles = {
+        "PATHFit 1": CourseProfile(
+            course_code="PATHFit 1", allowed_room_types=["CLASSROOM"],
+        ),
+    }
+
+    result = solve_room_allocation(meetings, rooms, {}, profiles)
+
+    assert result.assignments[0].room_code == "LECTURE"
+
+
+def test_pathfit_prefers_named_gym_resource_and_never_uses_comlab():
+    meetings = [_meeting("PE Instructor", "BSIT 1A", course="PATHFit 1")]
+    rooms = [
+        Room(
+            room_code="KADASIG GYM 1", building="KADASIG", capacity=45,
+            room_type="SPECIALIZED_LAB", resources={"gym": True},
+            allowed_course_codes=["PATHFit 1", "PATHFit 2", "PATHFit 3"],
+        ),
+        Room(
+            room_code="MECH LAB", building="COT", capacity=45,
+            room_type="SPECIALIZED_LAB", resources={"mechatronics": True},
+        ),
+        Room(room_code="LECTURE", building="COT", capacity=45, room_type="CLASSROOM"),
+        Room(room_code="COMLAB", building="COT", capacity=45, room_type="COMPUTER_LAB"),
+    ]
+    profiles = {
+        "PATHFit 1": CourseProfile(
+            course_code="PATHFit 1", specialized_resource="gym",
+            specialized_requirement="STRONGLY_PREFERRED",
+            allowed_room_types=["CLASSROOM", "SPECIALIZED_LAB"],
+        ),
+    }
+
+    result = solve_room_allocation(meetings, rooms, {}, profiles)
+
+    assert result.assignments[0].room_code == "KADASIG GYM 1"
+
+
 def test_room_conflict_one_unsatisfied():
     meetings = [
         _meeting("A", "BSIT 1A"),

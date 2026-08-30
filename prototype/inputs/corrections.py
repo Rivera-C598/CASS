@@ -7,12 +7,17 @@ def load_corrections(path: str) -> list[dict]:
     if not isinstance(corrections, list):
         raise ValueError(f"{path}: corrections must be a JSON list")
     for index, correction in enumerate(corrections):
-        if set(correction) - {"match", "set", "expected_matches", "note"}:
+        if set(correction) - {"match", "set", "drop", "expected_matches", "note"}:
             raise ValueError(f"{path}: correction {index} has unrecognized keys")
         if not isinstance(correction.get("match"), dict) or not correction["match"]:
             raise ValueError(f"{path}: correction {index} requires a non-empty match object")
-        if not isinstance(correction.get("set"), dict) or not correction["set"]:
-            raise ValueError(f"{path}: correction {index} requires a non-empty set object")
+        has_set = isinstance(correction.get("set"), dict) and bool(correction["set"])
+        has_drop = correction.get("drop") is True
+        if has_set == has_drop:
+            raise ValueError(
+                f"{path}: correction {index} requires exactly one action: "
+                "a non-empty set object or drop: true"
+            )
         expected = correction.get("expected_matches", 1)
         if not isinstance(expected, int) or expected < 1:
             raise ValueError(f"{path}: correction {index} expected_matches must be a positive integer")
@@ -34,6 +39,26 @@ def apply_raw_corrections(records: list[dict], corrections: list[dict]) -> tuple
             raise ValueError(
                 f"correction {index} expected {expected} match(es), found {len(matching_indices)}: {match}"
             )
+        if correction.get("drop") is True:
+            for record_index in matching_indices:
+                record = corrected[record_index]
+                audit.append({
+                    "correction_index": index,
+                    "source": {
+                        "workbook": record.get("source_workbook"),
+                        "sheet": record.get("source_sheet"),
+                        "cell": record.get("source_cell"),
+                    },
+                    "before": record.copy(),
+                    "after": {"dropped": True},
+                    "note": correction.get("note"),
+                })
+            matching_index_set = set(matching_indices)
+            corrected = [
+                record for record_index, record in enumerate(corrected)
+                if record_index not in matching_index_set
+            ]
+            continue
         for record_index in matching_indices:
             before = {key: corrected[record_index].get(key) for key in correction["set"]}
             corrected[record_index].update(correction["set"])

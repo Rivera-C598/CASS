@@ -56,6 +56,39 @@ def build_operational_inputs(
     if len(room_codes) != len(set(room_codes)):
         raise ValueError("Operational room roster contains duplicate room_code values")
 
+    room_attribute_overrides = assumptions.get("room_attribute_overrides", {})
+    if not isinstance(room_attribute_overrides, dict):
+        raise ValueError("room_attribute_overrides must be an object keyed by room_code")
+    unknown_attribute_rooms = sorted(
+        set(room_attribute_overrides) - set(room_codes), key=str.casefold,
+    )
+    if unknown_attribute_rooms:
+        raise ValueError(
+            "room_attribute_overrides contains unknown room_code values: "
+            f"{unknown_attribute_rooms}"
+        )
+    allowed_room_override_fields = set(Room.model_fields) - {
+        "room_code", "owner_instructor",
+    }
+    for room_code, override in room_attribute_overrides.items():
+        if not isinstance(override, dict):
+            raise ValueError(
+                f"room_attribute_overrides[{room_code!r}] must be an object"
+            )
+        unknown_fields = sorted(set(override) - allowed_room_override_fields)
+        if unknown_fields:
+            raise ValueError(
+                f"room_attribute_overrides[{room_code!r}] contains unknown fields: "
+                f"{unknown_fields}"
+            )
+    validated_rooms = [
+        Room.model_validate({
+            **room.model_dump(),
+            **room_attribute_overrides.get(room.room_code, {}),
+        })
+        for room in validated_rooms
+    ]
+
     owner_overrides = assumptions.get("room_owner_overrides", {})
     if not isinstance(owner_overrides, dict):
         raise ValueError("room_owner_overrides must be an object keyed by room_code")
@@ -155,6 +188,20 @@ def build_operational_inputs(
     _write_json(output_dir / "rooms.json", validated_rooms)
     _write_json(output_dir / "sections.json", validated_sections)
     _write_json(output_dir / "course_profiles.json", validated_profiles)
+    _write_json(
+        output_dir / "course_classification.review.json",
+        [
+            {
+                "course_code": profile["course_code"],
+                "subject_category": profile["subject_category"],
+                "coverage_priority": profile["coverage_priority"],
+                "comlab_requirement": profile["comlab_requirement"],
+                "specialized_requirement": profile["specialized_requirement"],
+                "allowed_room_types": profile["allowed_room_types"],
+            }
+            for profile in validated_profiles
+        ],
+    )
     _write_json(output_dir / "filter.json", {"instructors": [], "sections": []})
     manifest = {
         "status": "TRIAL_ASSUMPTIONS_REQUIRE_REVIEW",
@@ -162,6 +209,19 @@ def build_operational_inputs(
         "sections": len(validated_sections),
         "course_profiles": len(validated_profiles),
         "owned_rooms": sum(room["owner_instructor"] is not None for room in validated_rooms),
+        "last_resort_rooms": sum(room["use_priority"] == "LAST_RESORT" for room in validated_rooms),
+        "course_priority_counts": {
+            priority: sum(
+                profile["coverage_priority"] == priority
+                for profile in validated_profiles
+            )
+            for priority in ("CRITICAL", "HIGH", "NORMAL")
+        },
+        "unclassified_courses": sum(
+            profile["subject_category"] == "OTHER"
+            for profile in validated_profiles
+        ),
+        "classification_review": "course_classification.review.json",
         "default_room_capacity": assumptions["default_room_capacity"],
         "default_section_headcount": assumptions["default_section_headcount"],
         "notes": assumptions.get("notes", []),

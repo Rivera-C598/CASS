@@ -1,0 +1,208 @@
+{
+  "flexible_time": true,
+  "slot_minutes": 30,
+  "minimum_meeting_minutes": 60,
+  "owner_minimum_meeting_minutes": 120,
+  "minimum_weekly_meetings_per_offering": 1,
+  "num_search_workers": 8,
+  "final_stage_reserve_seconds": 600,
+  "instructor_room_preferences": {},
+  "instructor_preferences": {
+    "Bermejo, Carlos Miguel": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Rivera, Charlie Shane": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Sarmiento, Glenard D.": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Almendras, Leoniel H.": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Hermosilla, Alvin Kris B.": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Osabel, Mark Jeb B.": {
+      "preferred_room_codes": ["COMLAB 203"],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Batac, Arnold N.": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Capuyan, Jover Isoto": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Castro, Angelo": {
+      "preferred_room_codes": ["COMLAB 202"],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Rosell, Arjun": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Almerez, Jan Vianney V.": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Bejoc, Marites B.": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Roiles, Ian Kit": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["COMPUTER_LAB"],
+      "preferred_zones": []
+    },
+    "Dua, Sergiane H.": {
+      "preferred_room_codes": ["RM 39"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Dua, Anne Strawberry": {
+      "preferred_room_codes": ["RM 39", "MX LAB 4TH FLOOR"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Almendras III, John Rafael": {
+      "preferred_room_codes": ["MX LAB 4TH FLOOR", "RM 39"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Aliasot, Raymond C.": {
+      "preferred_room_codes": ["GRANDSTAND 1", "GRANDSTAND 2", "GRANDSTAND 3", "GRANDSTAND 4", "GRANDSTAND 5"],
+      "preferred_room_types": [],
+      "preferred_zones": ["GRANDSTAND"]
+    },
+    "Cataraja, Mary Grace D.": {
+      "preferred_room_codes": ["RM 35"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Castro, Bea": {
+      "preferred_room_codes": ["RM 41"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Dagatan, Michael Edward": {
+      "preferred_room_codes": ["RM 39"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Divinagracia, Richard V.": {
+      "preferred_room_codes": ["GRANDSTAND 1", "GRANDSTAND 2", "GRANDSTAND 3", "GRANDSTAND 4", "GRANDSTAND 5"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": ["GRANDSTAND"]
+    },
+    "Duarte, Reynalyn C": {
+      "preferred_room_codes": ["RM 34", "RM 36"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Erpilo, Kazuki": {
+      "preferred_room_codes": [],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Gonzales, Genisa": {
+      "preferred_room_codes": ["RM 37"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Jungco, Jose Brian P.": {
+      "preferred_room_codes": ["ED 204 SHARED LECTURE ROOM"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": ["ED"]
+    },
+    "Lawas, Agnes": {
+      "preferred_room_codes": ["GRANDSTAND 1", "GRANDSTAND 2", "GRANDSTAND 3", "GRANDSTAND 4", "GRANDSTAND 5"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": ["GRANDSTAND"]
+    },
+    "Lopez, Hazel T.": {
+      "preferred_room_codes": ["ED 408 SHARED COT ROOM"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": ["ED"]
+    },
+    "Mata, John Loie": {
+      "preferred_room_codes": ["RM 41"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Montero, Kent Clark": {
+      "preferred_room_codes": ["RM 35", "RM 37"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Penera, Lesley Karren B.": {
+      "preferred_room_codes": ["RM 36"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Monte, Semron": {
+      "preferred_room_codes": ["RM 35"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Gonzales, Robert B": {
+      "preferred_room_codes": ["RM 37"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Papas, Elmer Ry O.": {
+      "preferred_room_codes": ["RM 37"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Palencia, John": {
+      "preferred_room_codes": ["ED 408 SHARED COT ROOM"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": ["ED"]
+    },
+    "Pasay, Luigi": {
+      "preferred_room_codes": ["RM 39", "RM 41"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": []
+    },
+    "Pescante, Jan Nino": {
+      "preferred_room_codes": ["RM 41"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Salvia Jr., Ademar B.": {
+      "preferred_room_codes": ["RM 36", "RM 37"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    },
+    "Tariao-Lirasan, Julie Ann Z.": {
+      "preferred_room_codes": ["ED 407 SHARED COT ROOM"],
+      "preferred_room_types": ["CLASSROOM"],
+      "preferred_zones": ["ED"]
+    },
+    "Lawas, Isidro": {
+      "preferred_room_codes": ["RM 41"],
+      "preferred_room_types": [],
+      "preferred_zones": []
+    }
+  },
+  "offering_room_preferences": []
+}

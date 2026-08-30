@@ -7,6 +7,9 @@ Day = Literal["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"
 Modality = Literal["F2F", "ONLINE", "ALM", "HYBRID"]
 RoomType = Literal["CLASSROOM", "COMPUTER_LAB", "SPECIALIZED_LAB"]
 ResourceLevel = Literal["REQUIRED", "STRONGLY_PREFERRED", "PREFERRED", "NOT_NEEDED"]
+SubjectCategory = Literal["MAJOR", "GENERAL_EDUCATION", "OTHER"]
+CoveragePriority = Literal["CRITICAL", "HIGH", "NORMAL"]
+RoomUsePriority = Literal["NORMAL", "LAST_RESORT"]
 
 
 class Meeting(BaseModel):
@@ -64,6 +67,12 @@ class Room(BaseModel):
     room_type: RoomType
     resources: dict[str, int | bool] = Field(default_factory=dict)
     owner_instructor: str | None = None
+    location_zone: str | None = None
+    use_priority: RoomUsePriority = "NORMAL"
+    travel_penalty: int = Field(default=0, ge=0)
+    allowed_course_codes: list[str] | None = None
+    unavailable_days: list[Day] = Field(default_factory=list)
+    reserved_instructor_by_day: dict[Day, str] = Field(default_factory=dict)
 
     @field_validator("room_code", "building")
     @classmethod
@@ -85,6 +94,14 @@ class Room(BaseModel):
             )
         return value
 
+    @field_validator("location_zone")
+    @classmethod
+    def _strip_zone_or_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
     @field_validator("resources")
     @classmethod
     def _reject_negative_resources(cls, value: dict[str, int | bool]) -> dict[str, int | bool]:
@@ -92,10 +109,41 @@ class Room(BaseModel):
             raise ValueError("resource quantities cannot be negative")
         return value
 
+    @field_validator("allowed_course_codes")
+    @classmethod
+    def _validate_allowed_course_codes(
+        cls, value: list[str] | None,
+    ) -> list[str] | None:
+        if value is None:
+            return None
+        normalized = [course_code.strip() for course_code in value]
+        if not normalized or any(not course_code for course_code in normalized):
+            raise ValueError("allowed_course_codes must contain non-empty course codes")
+        folded = [course_code.casefold() for course_code in normalized]
+        if len(folded) != len(set(folded)):
+            raise ValueError("allowed_course_codes cannot contain duplicates")
+        return normalized
+
+    @field_validator("unavailable_days")
+    @classmethod
+    def _reject_duplicate_unavailable_days(cls, value: list[Day]) -> list[Day]:
+        if len(value) != len(set(value)):
+            raise ValueError("unavailable_days cannot contain duplicates")
+        return value
+
+    @field_validator("reserved_instructor_by_day")
+    @classmethod
+    def _validate_day_reservations(cls, value: dict[Day, str]) -> dict[Day, str]:
+        normalized = {day: instructor.strip() for day, instructor in value.items()}
+        if any(not instructor for instructor in normalized.values()):
+            raise ValueError("reserved instructors must not be empty")
+        return normalized
+
 
 class Section(BaseModel):
     section_code: str
     headcount: int = Field(default=40, gt=0)
+    program_code: str | None = None
 
     @field_validator("section_code")
     @classmethod
@@ -105,6 +153,14 @@ class Section(BaseModel):
             raise ValueError("must not be empty")
         return value
 
+    @field_validator("program_code")
+    @classmethod
+    def _strip_program_or_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
 
 class CourseProfile(BaseModel):
     course_code: str
@@ -112,6 +168,25 @@ class CourseProfile(BaseModel):
     specialized_resource: str | None = None
     specialized_requirement: ResourceLevel = "NOT_NEEDED"
     min_resources: dict[str, int] = Field(default_factory=dict)
+    allowed_room_types: list[RoomType] | None = None
+    subject_category: SubjectCategory = "OTHER"
+    coverage_priority: CoveragePriority = "NORMAL"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_default_coverage_priority(cls, value):
+        if not isinstance(value, dict) or "coverage_priority" in value:
+            return value
+        resolved = dict(value)
+        if (
+            resolved.get("comlab_requirement") == "REQUIRED"
+            or resolved.get("specialized_requirement") == "REQUIRED"
+            or resolved.get("min_resources")
+        ):
+            resolved["coverage_priority"] = "CRITICAL"
+        elif resolved.get("subject_category") == "MAJOR":
+            resolved["coverage_priority"] = "HIGH"
+        return resolved
 
     @field_validator("course_code")
     @classmethod
@@ -121,11 +196,32 @@ class CourseProfile(BaseModel):
             raise ValueError("must not be empty")
         return value
 
+    @field_validator("specialized_resource")
+    @classmethod
+    def _strip_specialized_resource_or_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
     @field_validator("min_resources")
     @classmethod
     def _reject_negative_minimums(cls, value: dict[str, int]) -> dict[str, int]:
         if any(quantity < 0 for quantity in value.values()):
             raise ValueError("minimum resource quantities cannot be negative")
+        return value
+
+    @field_validator("allowed_room_types")
+    @classmethod
+    def _validate_allowed_room_types(
+        cls, value: list[RoomType] | None,
+    ) -> list[RoomType] | None:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("allowed_room_types cannot be empty")
+        if len(value) != len(set(value)):
+            raise ValueError("allowed_room_types cannot contain duplicates")
         return value
 
     @model_validator(mode="after")
@@ -145,3 +241,55 @@ class CourseProfile(BaseModel):
                 "requirement on top of a single REQUIRED room type instead."
             )
         return self
+
+
+class OfferingSelector(BaseModel):
+    instructor: str
+    course_code: str
+    section: str
+
+    @field_validator("instructor", "course_code", "section")
+    @classmethod
+    def _strip_non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+    def key(self) -> tuple[str, str, str]:
+        return self.instructor, self.course_code, self.section
+
+
+class LockedAssignment(BaseModel):
+    instructor: str
+    course_code: str
+    section: str
+    day: Day
+    start_time: str
+    end_time: str
+    room_code: str
+    year_level: int = Field(default=1, gt=0)
+
+    @field_validator("instructor", "course_code", "section", "room_code")
+    @classmethod
+    def _strip_non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+    @field_validator("start_time", "end_time")
+    @classmethod
+    def _validate_hhmm(cls, value: str) -> str:
+        return Meeting._validate_hhmm(value)
+
+    @model_validator(mode="after")
+    def _validate_time_order(self) -> "LockedAssignment":
+        start_h, start_m = map(int, self.start_time.split(":"))
+        end_h, end_m = map(int, self.end_time.split(":"))
+        if (end_h, end_m) <= (start_h, start_m):
+            raise ValueError("end_time must be later than start_time")
+        return self
+
+    def offering_key(self) -> tuple[str, str, str]:
+        return self.instructor, self.course_code, self.section

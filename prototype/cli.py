@@ -12,11 +12,13 @@ from prototype.importers.faculty_importer import parse_faculty_workbook
 from prototype.normalizers.build_meetings import build_meetings
 from prototype.inputs.rooms import load_rooms
 from prototype.inputs.sections import load_sections
-from prototype.inputs.course_profiles import load_course_profiles
+from prototype.inputs.course_profiles import get_course_profile, load_course_profiles
 from prototype.inputs.filter_config import load_filter_config, apply_filter
 from prototype.inputs.corrections import apply_raw_corrections, load_corrections
+from prototype.inputs.locked_assignments import load_locked_assignments
+from prototype.models import Meeting
 from prototype.validators.conflicts import detect_conflicts, detect_unknown_rooms
-from prototype.solver.room_allocator import solve_room_allocation
+from prototype.solver.room_allocator import Assignment, solve_room_allocation
 from prototype.solver.shortfall import compute_comlab_shortfall
 from prototype.solver.flexible_time import FlexibleTimePolicy, solve_flexible_time_allocation
 from prototype.exporters.xlsx_writer import write_schedule_workbook
@@ -104,6 +106,7 @@ def run(
     corrections_path=None,
     validate_source_rooms=False,
     scheduling_policy_path=None,
+    locked_assignments_path=None,
     show_progress=False,
 ):
     if time_limit_seconds <= 0:
@@ -121,6 +124,10 @@ def run(
 
     meetings, rejected = build_meetings(raw_records)
     imported_instructors = {meeting.instructor for meeting in meetings}
+    imported_offerings = {
+        (meeting.instructor, meeting.course_code, meeting.section)
+        for meeting in meetings
+    }
 
     rooms = load_rooms(rooms_path)
     sections = load_sections(sections_path)
@@ -129,6 +136,19 @@ def run(
     if filter_path:
         filter_config = load_filter_config(filter_path)
         meetings = apply_filter(meetings, filter_config)
+
+    locked_assignments = (
+        load_locked_assignments(locked_assignments_path)
+        if locked_assignments_path else []
+    )
+    locked_offerings = {lock.offering_key() for lock in locked_assignments}
+    if locked_offerings:
+        meetings = [
+            meeting for meeting in meetings
+            if meeting.modality not in {"F2F", "HYBRID"}
+            or (meeting.instructor, meeting.course_code, meeting.section)
+            not in locked_offerings
+        ]
 
     known_room_codes = {r.room_code for r in rooms}
     report = detect_conflicts(meetings, include_room_conflicts=validate_source_rooms)
@@ -140,6 +160,14 @@ def run(
                 "an instructor in the imported workbooks. Ownership remains configured, "
                 "but it is inactive for this run.",
             )
+        for day, reserved_instructor in room.reserved_instructor_by_day.items():
+            if reserved_instructor not in imported_instructors:
+                report.add(
+                    "WARNING", "ROOM_RESERVATION_NOT_IN_SOURCE",
+                    f"{room.room_code} reservation for {reserved_instructor!r} on {day} "
+                    "does not exactly match an instructor in the imported workbooks. "
+                    "The room remains unavailable to other instructors that day.",
+                )
     if validate_source_rooms:
         report.findings.extend(detect_unknown_rooms(meetings, known_room_codes).findings)
     if correction_audit:
@@ -154,11 +182,96 @@ def run(
     if scheduling_policy_path:
         with open(scheduling_policy_path, "r", encoding="utf-8") as policy_file:
             policy = FlexibleTimePolicy.model_validate(json.load(policy_file))
+    configured_preference_instructors = (
+        set(policy.instructor_room_preferences) | set(policy.instructor_preferences)
+    )
+    if (
+        configured_preference_instructors
+        or policy.offering_room_preferences
+        or locked_assignments
+    ) and not policy.flexible_time:
+        raise ValueError(
+            "room preferences and locked assignments require flexible_time=true "
+            "in the scheduling policy"
+        )
+    unknown_preference_instructors = sorted(
+        configured_preference_instructors - imported_instructors,
+        key=str.casefold,
+    )
+    if unknown_preference_instructors:
+        raise ValueError(
+            "unknown instructor_room_preferences instructor(s): "
+            f"{unknown_preference_instructors}; copy exact values from instructors.list.json"
+        )
+    unknown_historical_offerings = sorted({
+        preference.key() for preference in policy.offering_room_preferences
+        if preference.key() not in imported_offerings
+    })
+    if unknown_historical_offerings:
+        raise ValueError(
+            "unknown offering_room_preferences offering(s): "
+            f"{unknown_historical_offerings}; regenerate them from the matching session inputs"
+        )
+    active_instructors = {meeting.instructor for meeting in meetings}
+    preference_instructors = configured_preference_instructors & active_instructors
+    preferred_room_codes = {
+        room_code
+        for instructor in preference_instructors
+        for room_code in policy.preference_for(instructor).preferred_room_codes
+    }
+    unknown_preference_rooms = sorted(
+        preferred_room_codes - known_room_codes,
+        key=str.casefold,
+    )
+    if unknown_preference_rooms:
+        raise ValueError(
+            "unknown or unselected instructor_room_preferences room(s): "
+            f"{unknown_preference_rooms}; copy exact values from the active rooms catalog"
+        )
+    owned_codes_by_instructor: dict[str, set[str]] = {}
+    for room in rooms:
+        if room.owner_instructor:
+            owned_codes_by_instructor.setdefault(room.owner_instructor, set()).add(room.room_code)
+    incompatible_owner_preferences = {
+        instructor: sorted(
+            set(policy.preference_for(instructor).preferred_room_codes)
+            - owned_codes_by_instructor[instructor],
+            key=str.casefold,
+        )
+        for instructor in preference_instructors
+        if instructor in owned_codes_by_instructor
+        and not set(policy.preference_for(instructor).preferred_room_codes).issubset(
+            owned_codes_by_instructor[instructor]
+        )
+    }
+    if incompatible_owner_preferences:
+        raise ValueError(
+            "instructor_room_preferences conflicts with the hard owned-room restriction: "
+            f"{incompatible_owner_preferences}"
+        )
     progress = _CliProgressReporter(time_limit_seconds) if show_progress else None
     if progress:
+        flexible_stage_count = (
+            5
+            + int(any(
+                get_course_profile(course_profiles, meeting.course_code).coverage_priority
+                == "CRITICAL"
+                for meeting in meetings if meeting.modality in {"F2F", "HYBRID"}
+            ))
+            + int(any(
+                get_course_profile(course_profiles, meeting.course_code).coverage_priority
+                == "HIGH"
+                for meeting in meetings if meeting.modality in {"F2F", "HYBRID"}
+            ))
+            + (2 if preferred_room_codes else 0)
+            + (2 if any(
+                policy.preference_for(instructor).preferred_room_types
+                for instructor in preference_instructors
+            ) else 0)
+        )
         progress.start(
-            "weekly offering coverage" if policy.flexible_time else "fixed room allocation",
-            5 if policy.flexible_time else 1,
+            "priority offering coverage" if policy.flexible_time else "fixed room allocation",
+            flexible_stage_count if policy.flexible_time else 1,
         )
     try:
         if policy.flexible_time:
@@ -166,6 +279,7 @@ def run(
                 meetings, rooms, sections, course_profiles, policy,
                 time_limit_seconds=time_limit_seconds,
                 progress_callback=progress.update if progress else None,
+                locked_assignments=locked_assignments,
             )
         else:
             if progress:
@@ -183,6 +297,54 @@ def run(
     assignments = solver_result.assignments
     if solver_result.scheduled_meetings is not None:
         meetings = solver_result.scheduled_meetings
+
+    # Continuation locks may refer to rooms intentionally excluded from the
+    # active stage (for example, COMLABs locked during a lecture-room pass).
+    # Keep shortfall metrics scoped to the rooms and decisions in this run;
+    # appending those locks first would count their demand without their room
+    # capacity and produce a misleading stage-two COMLAB shortfall.
+    shortfall = compute_comlab_shortfall(
+        meetings, rooms, course_profiles, assignments=assignments,
+    )
+
+    for lock in locked_assignments:
+        meeting_index = len(meetings)
+        meetings.append(Meeting(
+            instructor=lock.instructor,
+            course_code=lock.course_code,
+            section=lock.section,
+            year_level=lock.year_level,
+            day=lock.day,
+            start_time=lock.start_time,
+            end_time=lock.end_time,
+            modality="F2F",
+        ))
+        assignments.append(Assignment(
+            meeting_index=meeting_index,
+            room_code=lock.room_code,
+            locked=True,
+            original_start_time=lock.start_time,
+            original_end_time=lock.end_time,
+        ))
+        solver_result.adjustments.append({
+            "meeting_index": meeting_index,
+            "instructor": lock.instructor,
+            "course_code": lock.course_code,
+            "section": lock.section,
+            "day": lock.day,
+            "original_start_time": lock.start_time,
+            "original_end_time": lock.end_time,
+            "scheduled_start_time": lock.start_time,
+            "scheduled_end_time": lock.end_time,
+            "room_code": lock.room_code,
+            "outcome": "LOCKED",
+            "retained_minutes": (
+                int(lock.end_time[:2]) * 60 + int(lock.end_time[3:])
+                - int(lock.start_time[:2]) * 60 - int(lock.start_time[3:])
+            ),
+            "removed_minutes": 0,
+            "reason": "imported from an earlier finalized CASS run",
+        })
 
     if solver_result.time_limit_reached:
         report.add(
@@ -203,9 +365,6 @@ def run(
         for a in assignments if a.room_code is None and a.reasons and not a.dropped_repeat
     ]
 
-    shortfall = compute_comlab_shortfall(
-        meetings, rooms, course_profiles, assignments=assignments,
-    )
     assigned_count = sum(1 for a in assignments if a.room_code)
     unsatisfied_count = sum(
         1 for a in assignments
@@ -218,6 +377,8 @@ def run(
         f"Assigned: {assigned_count}",
         f"Unsatisfied: {unsatisfied_count}",
         f"Dropped covered repetitions: {dropped_repeat_count}",
+        f"Locked assignments: {len(locked_assignments)}",
+        "COMLAB metrics scope: active run (continuation locks excluded)",
         f"Solver status: {solver_result.status}",
         f"Optimal: {'YES' if solver_result.is_optimal else 'NO'}",
         f"Solver runtime: {solver_result.wall_time_seconds:.3f} sec",
@@ -231,12 +392,36 @@ def run(
         f"COMLAB unserved demand: {shortfall['unserved_demand_minutes']} min",
         f"COMLAB residual shortfall: {shortfall['residual_shortfall_minutes']} min",
     ]
+    if solver_result.historical_room_assignments is not None:
+        summary_lines.extend([
+            f"Historical room matches: {solver_result.historical_room_matches}",
+            f"Historical room opportunities: {solver_result.historical_room_assignments}",
+        ])
     if solver_result.physical_offerings is not None:
         summary_lines[3:3] = [
             f"Physical offerings: {solver_result.physical_offerings}",
             f"Offerings covered: {solver_result.covered_offerings}",
             f"Offerings uncovered: {solver_result.uncovered_offerings}",
         ]
+    if solver_result.requested_room_assignments is not None:
+        summary_lines[3:3] = [
+            "Requested-room matches: "
+            f"{solver_result.requested_room_matches}/{solver_result.requested_room_assignments}",
+        ]
+    if solver_result.preferred_type_assignments is not None:
+        summary_lines[3:3] = [
+            "Preferred-room-type matches: "
+            f"{solver_result.preferred_type_matches}/"
+            f"{solver_result.preferred_type_assignments}",
+            f"Last-resort room assignments: {solver_result.last_resort_assignments}",
+        ]
+    for priority in ("CRITICAL", "HIGH", "NORMAL"):
+        coverage = solver_result.coverage_by_priority.get(priority)
+        if coverage and coverage["total"]:
+            summary_lines[3:3] = [
+                f"{priority.title()} offering coverage: "
+                f"{coverage['covered']}/{coverage['total']}",
+            ]
 
     conflicts_lines = [f"[{f.severity}] {f.category}: {f.message}" for f in report.findings] + unsatisfied_lines
     pre_export_count = len(conflicts_lines)
@@ -271,6 +456,7 @@ def main():
     parser.add_argument("--filter", default=None)
     parser.add_argument("--corrections", default=None)
     parser.add_argument("--scheduling-policy", default=None)
+    parser.add_argument("--locked-assignments", default=None)
     parser.add_argument(
         "--validate-source-rooms", action="store_true",
         help="Validate original faculty-sheet rooms. Off by default because those rooms are non-authoritative.",
@@ -289,6 +475,7 @@ def main():
             corrections_path=args.corrections,
             validate_source_rooms=args.validate_source_rooms,
             scheduling_policy_path=args.scheduling_policy,
+            locked_assignments_path=args.locked_assignments,
             show_progress=True,
         )
     except (ValueError, ValidationError, FileNotFoundError) as e:

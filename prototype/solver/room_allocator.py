@@ -1,9 +1,14 @@
 from ortools.sat.python import cp_model
 from pydantic import BaseModel, Field
 
-from prototype.models import Meeting, Room, Section, CourseProfile
+from prototype.models import CourseProfile, Day, Meeting, Room, Section
 from prototype.time_utils import to_minutes
-from prototype.solver.candidates import candidate_rooms, meets_min_resources
+from prototype.solver.candidates import (
+    candidate_rooms,
+    has_specialized_resource,
+    meets_min_resources,
+    room_available_for_instructor,
+)
 from prototype.inputs.sections import get_section
 from prototype.inputs.course_profiles import get_course_profile
 
@@ -17,6 +22,15 @@ from prototype.inputs.course_profiles import get_course_profile
 STRONGLY_PREFERRED_BONUS = 50
 PREFERRED_BONUS = 5
 FIRST_YEAR_PRIORITY_BONUS = 20
+LAST_RESORT_PENALTY = 500
+MAX_TRAVEL_PENALTY = 500
+
+
+def _room_desirability_penalty(room: Room) -> int:
+    return (
+        (LAST_RESORT_PENALTY if room.use_priority == "LAST_RESORT" else 0)
+        + min(room.travel_penalty, MAX_TRAVEL_PENALTY)
+    )
 
 
 class Assignment(BaseModel):
@@ -25,6 +39,7 @@ class Assignment(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     dropped_repeat: bool = False
     adjusted: bool = False
+    locked: bool = False
     original_start_time: str | None = None
     original_end_time: str | None = None
 
@@ -47,6 +62,14 @@ class SolverResult(BaseModel):
     physical_offerings: int | None = None
     covered_offerings: int | None = None
     uncovered_offerings: int | None = None
+    requested_room_matches: int | None = None
+    requested_room_assignments: int | None = None
+    preferred_type_matches: int | None = None
+    preferred_type_assignments: int | None = None
+    last_resort_assignments: int | None = None
+    historical_room_matches: int | None = None
+    historical_room_assignments: int | None = None
+    coverage_by_priority: dict[str, dict[str, int]] = Field(default_factory=dict)
 
     def __iter__(self):
         return iter(self.assignments)
@@ -61,7 +84,10 @@ class SolverResult(BaseModel):
 def _resource_bonus(profile: CourseProfile, room: Room) -> int:
     bonus = 0
     is_comlab = room.room_type == "COMPUTER_LAB"
-    is_specialized = room.room_type == "SPECIALIZED_LAB"
+    is_specialized = (
+        room.room_type == "SPECIALIZED_LAB"
+        and has_specialized_resource(room, profile)
+    )
     if profile.comlab_requirement == "STRONGLY_PREFERRED" and is_comlab:
         bonus += STRONGLY_PREFERRED_BONUS
     if profile.specialized_requirement == "STRONGLY_PREFERRED" and is_specialized:
@@ -96,6 +122,8 @@ def _candidate_rooms_for_meeting(
     profile: CourseProfile,
     rooms: list[Room],
     owned_rooms: list[Room],
+    day: Day,
+    instructor: str,
 ) -> list[Room]:
     """Apply structural room rules plus the institution's owner placement rule.
 
@@ -103,7 +131,9 @@ def _candidate_rooms_for_meeting(
     rooms. Non-owners still see owned rooms as ordinary candidates, so those
     rooms remain shareable whenever no owner meeting overlaps the slot.
     """
-    structural_candidates = candidate_rooms(section, profile, rooms)
+    structural_candidates = candidate_rooms(
+        section, profile, rooms, day=day, instructor=instructor,
+    )
     if not owned_rooms:
         return structural_candidates
     owned_codes = {room.room_code for room in owned_rooms}
@@ -134,12 +164,34 @@ def explain_unsatisfied(
                 f"{room.room_code}: not owned by {meeting.instructor}; owner instructors "
                 f"are restricted to {sorted(owned_codes)}"
             )
+        elif not room_available_for_instructor(room, meeting.day, meeting.instructor):
+            reserved_for = room.reserved_instructor_by_day.get(meeting.day)
+            reasons.append(
+                f"{room.room_code}: reserved for {reserved_for} on {meeting.day}"
+                if reserved_for
+                else f"{room.room_code}: unavailable on {meeting.day}"
+            )
         elif room.capacity < section.headcount:
             reasons.append(f"{room.room_code}: capacity {room.capacity} < required {section.headcount}")
+        elif (
+            room.allowed_course_codes
+            and profile.course_code.casefold()
+            not in {course_code.casefold() for course_code in room.allowed_course_codes}
+        ):
+            reasons.append(
+                f"{room.room_code}: restricted to courses {room.allowed_course_codes}"
+            )
         elif profile.comlab_requirement == "REQUIRED" and room.room_type != "COMPUTER_LAB":
             reasons.append(f"{room.room_code}: not a COMPUTER_LAB (required)")
-        elif profile.specialized_requirement == "REQUIRED" and room.room_type != "SPECIALIZED_LAB":
-            reasons.append(f"{room.room_code}: not a SPECIALIZED_LAB (required)")
+        elif profile.specialized_requirement == "REQUIRED" and (
+            room.room_type != "SPECIALIZED_LAB"
+            or not has_specialized_resource(room, profile)
+        ):
+            required = (
+                f" with resource {profile.specialized_resource!r}"
+                if profile.specialized_resource else ""
+            )
+            reasons.append(f"{room.room_code}: not a SPECIALIZED_LAB{required} (required)")
         elif not meets_min_resources(room, profile.min_resources):
             reasons.append(f"{room.room_code}: missing required resources {profile.min_resources}")
         else:
@@ -197,7 +249,9 @@ def solve_room_allocation(
         profile = get_course_profile(course_profiles, meeting.course_code)
         profiles_by_meeting[i] = profile
         owned_rooms = owned_rooms_by_instructor.get(meeting.instructor, [])
-        candidates = _candidate_rooms_for_meeting(section, profile, rooms, owned_rooms)
+        candidates = _candidate_rooms_for_meeting(
+            section, profile, rooms, owned_rooms, meeting.day, meeting.instructor,
+        )
         candidates_by_meeting[i] = candidates
         u = model.NewBoolVar(f"unassigned_{i}")
         unassigned_vars[i] = u
@@ -223,6 +277,7 @@ def solve_room_allocation(
     physical_count = max(1, len(physical_indices))
     max_preference_swing = physical_count * (
         STRONGLY_PREFERRED_BONUS + FIRST_YEAR_PRIORITY_BONUS + PREFERRED_BONUS - 1
+        + LAST_RESORT_PENALTY + MAX_TRAVEL_PENALTY
     )
     required_penalty = max_preference_swing + 1
     assignment_penalty = physical_count * required_penalty + max_preference_swing + 1
@@ -258,6 +313,7 @@ def solve_room_allocation(
             # comlab course, silently inverting the documented tier order).
             capacity_slack = room.capacity - section.headcount  # >= 0, candidate_rooms already filtered
             weight -= min(capacity_slack, PREFERRED_BONUS - 1)
+            weight -= _room_desirability_penalty(room)
             objective_terms.append(x * weight)
 
     if objective_terms:

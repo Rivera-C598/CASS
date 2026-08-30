@@ -17,6 +17,8 @@ SLOT_MINUTES = 15
 LUNCH_START_MINUTES = 12 * 60
 LUNCH_END_MINUTES = 13 * 60
 FOLIO_PAPER_SIZE = 14  # Excel xlPaperFolio: 8.5 x 13 inches.
+TIME_COLUMN_WIDTH = 6
+DAY_COLUMN_WIDTH = 15
 
 
 def _configure_print_sheet(worksheet, fit_height: int = 0) -> None:
@@ -233,8 +235,10 @@ def _write_grid_sheet(
         else:
             worksheet.merge_range(start_row, col, end_row - 1, col, label, entry_fmt)
 
-    worksheet.set_column(0, 0, 10)
-    worksheet.set_column(1, 7, 22)
+    # User-tested widths that keep the seven-day grid legible while making
+    # better use of a portrait Folio page in Excel's print preview.
+    worksheet.set_column(0, 0, TIME_COLUMN_WIDTH)
+    worksheet.set_column(1, 7, DAY_COLUMN_WIDTH)
     worksheet.print_area(0, 0, total_rows + 1, len(DAYS))
     return skipped
 
@@ -284,7 +288,11 @@ def write_schedule_workbook(
         else:
             location = meeting.modality
         room_label = f"{meeting.course_code}\n{meeting.section}\n{meeting.instructor}"
-        adjustment_label = "\nADJUSTED" if assignment.adjusted else ""
+        adjustment_label = (
+            "\nLOCKED" if assignment.locked
+            else "\nADJUSTED" if assignment.adjusted
+            else ""
+        )
         instructor_label = f"{meeting.course_code}\n{meeting.section}\n{location}{adjustment_label}"
         section_label = f"{meeting.course_code}\n{meeting.instructor}\n{location}{adjustment_label}"
         room_label += adjustment_label

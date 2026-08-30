@@ -30,8 +30,19 @@ def test_build_operational_inputs_uses_utilization_roster_and_approved_defaults(
             "room_type": "COMPUTER_LAB", "resources": {},
         }],
         "room_owner_overrides": {"RM 29": "Instructor, One"},
+        "room_attribute_overrides": {
+            "RM 29": {
+                "location_zone": "GRANDSTAND",
+                "use_priority": "LAST_RESORT",
+                "travel_penalty": 100,
+            },
+        },
         "course_profile_overrides": {
-            "CC 112 L": {"comlab_requirement": "STRONGLY_PREFERRED"},
+            "CC 112 L": {
+                "comlab_requirement": "STRONGLY_PREFERRED",
+                "subject_category": "MAJOR",
+                "coverage_priority": "HIGH",
+            },
         },
     }))
 
@@ -43,9 +54,20 @@ def test_build_operational_inputs_uses_utilization_roster_and_approved_defaults(
     assert manifest["rooms"] == 2
     assert {room.room_code for room in rooms} == {"RM 29", "COMLAB 203"}
     assert next(room for room in rooms if room.room_code == "RM 29").owner_instructor == "Instructor, One"
+    grandstand = next(room for room in rooms if room.room_code == "RM 29")
+    assert grandstand.location_zone == "GRANDSTAND"
+    assert grandstand.use_priority == "LAST_RESORT"
+    assert grandstand.travel_penalty == 100
     assert manifest["owned_rooms"] == 1
+    assert manifest["last_resort_rooms"] == 1
+    assert manifest["course_priority_counts"] == {
+        "CRITICAL": 0, "HIGH": 1, "NORMAL": 0,
+    }
+    assert manifest["unclassified_courses"] == 0
     assert sections["BSIT 1A - 26"].headcount == 30
     assert profiles["CC 112 L"].comlab_requirement == "STRONGLY_PREFERRED"
+    assert profiles["CC 112 L"].subject_category == "MAJOR"
+    assert profiles["CC 112 L"].coverage_priority == "HIGH"
 
 
 def test_build_operational_inputs_rejects_unknown_owner_room(tmp_path):

@@ -10,12 +10,10 @@ def parse_room_utilization_workbook(path: str) -> list[dict]:
     NOT as a source of room capability data, which does not exist in any real
     workbook (capacity/type/resources must be hand-authored, design doc §6).
 
-    Note: this MVP slice builds the extraction only -- nothing in the pipeline
-    (validator, solver, CLI) consumes these records yet to perform an actual
-    comparison against faculty-derived Meetings. That comparison logic is
-    deferred to a later task; this importer exists now so the parser is proven
-    against a third real file shape and the records are ready when that task
-    is added."""
+    Session creation can now cross-match trustworthy records against faculty
+    meetings and turn verified historical placements into soft offering-room
+    preferences. The records remain non-authoritative: they never create hard
+    locks or room capability facts."""
     wb = openpyxl.load_workbook(path, data_only=True)
     records = []
     for sheet_name in wb.sheetnames:

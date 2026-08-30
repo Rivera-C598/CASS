@@ -55,6 +55,12 @@ def test_writes_expected_sheets(tmp_path):
     assert room_sheet.sheet_properties.pageSetUpPr.fitToPage
     assert room_sheet.page_margins.left == 0.2
     assert room_sheet.page_margins.right == 0.2
+    # XlsxWriter stores Excel character widths with its normal padding, so
+    # openpyxl reads back 6.7109375 and 15.7109375 for UI widths 6 and 15.
+    assert room_sheet.column_dimensions["A"].width == 6.7109375
+    assert room_sheet.column_dimensions["B"].width == 15.7109375
+    assert room_sheet.column_dimensions["B"].min == 2
+    assert room_sheet.column_dimensions["B"].max == 8
 
     summary_sheet = wb["SUMMARY"]
     assert summary_sheet.page_setup.orientation == "portrait"

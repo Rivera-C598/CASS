@@ -44,6 +44,50 @@ def test_room_owner_rejects_whitespace_only_name():
         )
 
 
+def test_room_course_allowlist_strips_and_rejects_case_insensitive_duplicates():
+    room = Room(
+        room_code="KADASIG GYM 1", building="KADASIG", capacity=30,
+        room_type="SPECIALIZED_LAB", allowed_course_codes=[" PATHFit 1 "],
+    )
+    assert room.allowed_course_codes == ["PATHFit 1"]
+
+    with pytest.raises(ValidationError, match="cannot contain duplicates"):
+        Room(
+            room_code="KADASIG GYM 1", building="KADASIG", capacity=30,
+            room_type="SPECIALIZED_LAB",
+            allowed_course_codes=["PATHFit 1", "pathfit 1"],
+        )
+
+
+def test_room_rejects_duplicate_or_invalid_unavailable_days():
+    with pytest.raises(ValidationError, match="cannot contain duplicates"):
+        Room(
+            room_code="RM 41", building="COT", capacity=30,
+            room_type="CLASSROOM", unavailable_days=["SATURDAY", "SATURDAY"],
+        )
+    with pytest.raises(ValidationError):
+        Room(
+            room_code="RM 41", building="COT", capacity=30,
+            room_type="CLASSROOM", unavailable_days=["FUNDAY"],
+        )
+
+
+def test_room_day_reservation_strips_and_rejects_empty_instructor():
+    room = Room(
+        room_code="RM 41", building="COT", capacity=30,
+        room_type="CLASSROOM",
+        reserved_instructor_by_day={"SATURDAY": "  Mata, John Loie  "},
+    )
+    assert room.reserved_instructor_by_day == {"SATURDAY": "Mata, John Loie"}
+
+    with pytest.raises(ValidationError, match="reserved instructors must not be empty"):
+        Room(
+            room_code="RM 41", building="COT", capacity=30,
+            room_type="CLASSROOM",
+            reserved_instructor_by_day={"SATURDAY": "   "},
+        )
+
+
 def test_section_defaults_headcount():
     s = Section(section_code="BSIT 3A")
     assert s.headcount == 40
@@ -54,6 +98,19 @@ def test_course_profile_defaults_to_not_needed():
     assert p.comlab_requirement == "NOT_NEEDED"
     assert p.specialized_requirement == "NOT_NEEDED"
     assert p.min_resources == {}
+    assert p.allowed_room_types is None
+    assert p.coverage_priority == "NORMAL"
+
+
+def test_course_profile_derives_priority_from_requirement_or_major_category():
+    required = CourseProfile(course_code="LAB101", comlab_requirement="REQUIRED")
+    major = CourseProfile(course_code="MAJOR101", subject_category="MAJOR")
+    explicit = CourseProfile(
+        course_code="OVERRIDE101", subject_category="MAJOR", coverage_priority="NORMAL",
+    )
+    assert required.coverage_priority == "CRITICAL"
+    assert major.coverage_priority == "HIGH"
+    assert explicit.coverage_priority == "NORMAL"
 
 
 def test_course_profile_rejects_both_required_simultaneously():

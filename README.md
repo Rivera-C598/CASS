@@ -14,7 +14,9 @@ The easiest operator workflow is now a reproducible session:
 python -m prototype.session create \
   --name "cot-day" \
   --faculty-xlsx "CASS-context-xlsx-data/COT DAY FACULTY SCHEDULE.xlsx" \
-  --corrections "sample-data/corrections.approved.json"
+  --corrections "sample-data/corrections.approved.json" \
+  --scheduling-policy "sample-data/scheduling_policy.approved.json" \
+  --room-utilization-xlsx "CASS-context-xlsx-data/DAY and NIGHT CLASS ROOM UTILIZATION.xlsx"
 ```
 
 Edit the printed session's `config/selection.json`, then run:
@@ -29,6 +31,36 @@ active blocks remain at least 60 minutes, owner blocks at least 120 minutes,
 and boundaries use 30-minute increments. Review the generated `ADJUSTMENTS`
 worksheet before publishing. Use at least `--time-limit-seconds 120` and only
 treat `OPTIMAL / YES` output as final.
+
+Flexible sessions may also request a room for an instructor in the same file:
+
+```json
+"instructor_room_preferences": {
+  "Rivera, Charlie Shane": "COMLAB 204"
+}
+```
+
+Use exact values from `extracted/instructors.list.json` and
+`config/rooms.catalog.json`. This preference can swap otherwise valid room
+placements, but it never outranks weekly coverage, ownership, or retained
+teaching minutes.
+
+The expanded preference form can request any room of a type or zone, including
+COMLAB convenience for lecture subjects:
+
+```json
+"instructor_preferences": {
+  "Rivera, Charlie Shane": {
+    "preferred_room_codes": [],
+    "preferred_room_types": ["COMPUTER_LAB"],
+    "preferred_zones": ["COT"]
+  }
+}
+```
+
+Flexible mode also supports `CRITICAL`/`HIGH`/`NORMAL` course coverage,
+`LAST_RESORT` rooms, exact offering selection, and continuation runs that lock
+an earlier schedule. See [Scheduling Context and Two-Stage Continuation Design](docs/specs/2026-08-26-scheduling-context-and-continuation-design.md).
 
 While solving, the CLI displays the current optimization stage, elapsed time,
 and `time budget used`. That percentage measures the configured solver time

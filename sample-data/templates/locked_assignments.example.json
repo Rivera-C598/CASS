@@ -1,0 +1,12 @@
+[
+  {
+    "instructor": "REPLACE_WITH_EXACT_INSTRUCTOR_NAME",
+    "course_code": "REPLACE_WITH_EXACT_COURSE_CODE",
+    "section": "REPLACE_WITH_EXACT_SECTION_CODE",
+    "day": "MONDAY",
+    "start_time": "09:00",
+    "end_time": "11:00",
+    "room_code": "COMLAB 204",
+    "year_level": 1
+  }
+]
